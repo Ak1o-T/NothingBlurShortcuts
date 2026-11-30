@@ -150,6 +150,7 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     // Pre-reflected fast fields & methods for 120 FPS notification rendering
     private static final Map<View, ViewTreeObserver.OnPreDrawListener> sHunPreDrawListeners = new WeakHashMap<>();
+    private static final Map<View, ViewTreeObserver.OnPreDrawListener> sLsPreDrawListeners = new WeakHashMap<>();
     private static volatile boolean sNotificationBlursCleared = false;
     private static volatile boolean sAmbientStateLookupAttempted = false;
 
@@ -2922,6 +2923,19 @@ public class XposedInit implements IXposedHookLoadPackage {
             boolean isDark, float densityF, float combinedAlpha, float blurWeight) {
         bgView.setTag(TAG_KEY_BLUR_ACTIVE, Boolean.TRUE);
 
+        // Attach dynamic 120Hz position sync so wallpaper blur slides seamlessly during
+        // notification dismiss / collapse / rearrange animations (no baked/stale wallpaper jump!)
+        synchronized (sLsPreDrawListeners) {
+            if (!sLsPreDrawListeners.containsKey(bgView)) {
+                ViewTreeObserver vto = bgView.getViewTreeObserver();
+                if (vto != null && vto.isAlive()) {
+                    LockscreenPreDrawListener listener = new LockscreenPreDrawListener(bgView, row);
+                    vto.addOnPreDrawListener(listener);
+                    sLsPreDrawListeners.put(bgView, listener);
+                }
+            }
+        }
+
         // Ensure any HUN window blur is deactivated on lockscreen
         Object existingBbd = bgView.getTag(TAG_KEY_BLUR_DRAWABLE);
         if (existingBbd instanceof Drawable) {
@@ -3442,6 +3456,87 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
     }
 
+    /**
+     * Frame-synchronized 120Hz position/bounds tracker for Lockscreen notification cards.
+     * Ensures FrostedBackdropDrawable.updateOffset(screenX, screenY) updates continuously
+     * while notifications slide, collapse, or rearrange (e.g. after dismissing a notification),
+     * preventing stale/baked wallpaper backgrounds from jumping at the end of animations.
+     */
+    private static class LockscreenPreDrawListener implements ViewTreeObserver.OnPreDrawListener {
+        private final WeakReference<View> mBgViewRef;
+        private final WeakReference<View> mRowRef;
+        private final int[] mLoc = new int[2];
+        private int mLastScreenX = Integer.MIN_VALUE;
+        private int mLastScreenY = Integer.MIN_VALUE;
+        private float mLastTransY = Float.NaN;
+        private float mLastAlpha = Float.NaN;
+        private float mLastLsToShade = Float.NaN;
+        private int mLastHeight = -1;
+        private int mLastClipTop = -1;
+        private int mLastClipBottom = -1;
+
+        LockscreenPreDrawListener(View bgView, View row) {
+            mBgViewRef = new WeakReference<>(bgView);
+            mRowRef = new WeakReference<>(row);
+        }
+
+        @Override
+        public boolean onPreDraw() {
+            View bgView = mBgViewRef.get();
+            if (bgView == null || !bgView.isAttachedToWindow() || !bgView.isShown()) return true;
+            if (sStatusBarState != 1 || !sScreenAwake || sBouncerFullyShown || sLsToShadeProgress >= 0.99f) return true;
+
+            View row = mRowRef.get();
+            if (row == null) {
+                ViewParent p = bgView.getParent();
+                if (p instanceof View) row = (View) p;
+            }
+
+            bgView.getLocationOnScreen(mLoc);
+            int sx = mLoc[0];
+            int sy = mLoc[1];
+            float ty = (row != null) ? row.getTranslationY() : 0f;
+            float alpha = (row != null) ? (row.getAlpha() * bgView.getAlpha()) : bgView.getAlpha();
+            float ls = sLsToShadeProgress;
+
+            int h = 0;
+            if (row != null && sGetActualHeightMethod != null) {
+                try {
+                    Integer rh = (Integer) sGetActualHeightMethod.invoke(row);
+                    if (rh != null && rh > 0) h = rh;
+                } catch (Throwable ignored) {}
+            }
+            if (h <= 0 && sActualHeightField != null) {
+                try { h = sActualHeightField.getInt(bgView); } catch (Throwable ignored) {}
+            }
+            if (h <= 0) h = bgView.getHeight();
+
+            int ct = 0;
+            if (sClipTopAmountField != null) {
+                try { ct = sClipTopAmountField.getInt(bgView); } catch (Throwable ignored) {}
+            }
+            int cb = 0;
+            if (sClipBottomAmountField != null) {
+                try { cb = sClipBottomAmountField.getInt(bgView); } catch (Throwable ignored) {}
+            }
+
+            if (sx != mLastScreenX || sy != mLastScreenY || ty != mLastTransY
+                    || alpha != mLastAlpha || ls != mLastLsToShade
+                    || h != mLastHeight || ct != mLastClipTop || cb != mLastClipBottom) {
+                mLastScreenX = sx;
+                mLastScreenY = sy;
+                mLastTransY = ty;
+                mLastAlpha = alpha;
+                mLastLsToShade = ls;
+                mLastHeight = h;
+                mLastClipTop = ct;
+                mLastClipBottom = cb;
+                bgView.invalidate();
+            }
+            return true;
+        }
+    }
+
     private static void onLsToShadeProgressChanged(float progress) {
         sLsToShadeProgress = progress;
     }
@@ -3884,6 +3979,17 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (bgView == null) return;
         synchronized (sHunPreDrawListeners) {
             ViewTreeObserver.OnPreDrawListener l = sHunPreDrawListeners.remove(bgView);
+            if (l != null) {
+                try {
+                    ViewTreeObserver vto = bgView.getViewTreeObserver();
+                    if (vto != null && vto.isAlive()) {
+                        vto.removeOnPreDrawListener(l);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        synchronized (sLsPreDrawListeners) {
+            ViewTreeObserver.OnPreDrawListener l = sLsPreDrawListeners.remove(bgView);
             if (l != null) {
                 try {
                     ViewTreeObserver vto = bgView.getViewTreeObserver();
