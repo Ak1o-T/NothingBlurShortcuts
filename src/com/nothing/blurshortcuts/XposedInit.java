@@ -4111,9 +4111,16 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
     };
 
+    private static volatile long sLastWakeUpUptime = 0L;
+
     private static void handleWakingUp() {
-        if (sScreenAwake) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean wasAsleep = !sScreenAwake;
         sScreenAwake = true;
+        if (!wasAsleep && !sNotificationBlursCleared && !sBouncerFullyShown && (now - sLastWakeUpUptime) < 80L) {
+            return;
+        }
+        sLastWakeUpUptime = now;
         sNotificationBlursCleared = false;
         sFractionToShade = 0f;
         sLsToShadeProgress = 0f;
@@ -4131,6 +4138,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             return;
         }
 
+        sBouncerFullyShown = false;
         sKeyguardAlpha = 1.0f;
         if (sNsslView != null) {
             sNsslView.setAlpha(1.0f);
@@ -4140,6 +4148,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         Handler h = getMainHandler();
         if (h != null) {
             h.removeCallbacks(sWakeInvalidateRunnable);
+            h.postDelayed(sWakeInvalidateRunnable, 120);
         }
     }
 
