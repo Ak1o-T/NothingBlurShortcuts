@@ -198,6 +198,9 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static Method sHasCustomOutlineMethod = null;
     private static Method sGetAppearAnimationFractionMethod = null;
     private static Method sIsDrawingAppearAnimationMethod = null;
+    private static Field sOutlineRectField = null;
+    private static Field sAppearAnimationRectField = null;
+    private static final Rect sTmpClipRect = new Rect();
     private static Method sIsChildInGroupMethod = null;
     private static Method sIsGroupExpandedMethod = null;
     private static Field sShelfActualWidthField = null;
@@ -1625,12 +1628,14 @@ public class XposedInit implements IXposedHookLoadPackage {
                 sIsOnKeyguardMethod.setAccessible(true);
                 try { sGetAppearAnimationFractionMethod = anvCls.getMethod("getAppearAnimationFraction"); sGetAppearAnimationFractionMethod.setAccessible(true); } catch (Throwable ignored) {}
                 try { sIsDrawingAppearAnimationMethod = anvCls.getMethod("isDrawingAppearAnimation"); sIsDrawingAppearAnimationMethod.setAccessible(true); } catch (Throwable ignored) {}
+                try { sAppearAnimationRectField = anvCls.getDeclaredField("mAppearAnimationRect"); sAppearAnimationRectField.setAccessible(true); } catch (Throwable ignored) {}
             } catch (Throwable ignored) {}
             try {
                 Class<?> eovCls = cl.loadClass("com.android.systemui.statusbar.notification.row.ExpandableOutlineView");
                 try { sGetOutlineRectMethod = eovCls.getMethod("getOutlineRect"); sGetOutlineRectMethod.setAccessible(true); } catch (Throwable ignored) {}
                 try { sGetOutlineAlphaMethod = eovCls.getMethod("getOutlineAlpha"); sGetOutlineAlphaMethod.setAccessible(true); } catch (Throwable ignored) {}
                 try { sHasCustomOutlineMethod = eovCls.getMethod("hasCustomOutline"); sHasCustomOutlineMethod.setAccessible(true); } catch (Throwable ignored) {}
+                try { sOutlineRectField = eovCls.getDeclaredField("mOutlineRect"); sOutlineRectField.setAccessible(true); } catch (Throwable ignored) {}
             } catch (Throwable ignored) {}
             try { sIsColorizedMethod = notifRowClass.getMethod("isColorized"); sIsColorizedMethod.setAccessible(true); } catch (Throwable ignored) {}
             try { sGetTopCornerRadiusMethod = notifRowClass.getMethod("getTopCornerRadius"); sGetTopCornerRadiusMethod.setAccessible(true); } catch (Throwable ignored) {}
@@ -2215,7 +2220,85 @@ public class XposedInit implements IXposedHookLoadPackage {
                     int drawTop = Math.max(bgTop, clipTop);
                     int drawBottom = clipBottom > 0 ? (actualHeight - clipBottom) : actualHeight;
 
-                    if (drawRight <= drawLeft || drawBottom <= drawTop) {
+                    // 1:1 Appear / Disappear & Custom Outline bounds sync for Floating HUNs:
+                    // SurfaceFlinger BackgroundBlurDrawable ignores ViewOutlineProvider clipping, so we must
+                    // intersect draw bounds & alpha with ActivatableNotificationView's animated outline/clip rect!
+                    boolean hunAppearAnimating = false;
+                    if (isHun && row != null) {
+                        int offX = bgView.getLeft();
+                        int offY = bgView.getTop();
+                        boolean drawingAppear = false;
+                        if (sIsDrawingAppearAnimationMethod != null) {
+                            try { drawingAppear = Boolean.TRUE.equals(sIsDrawingAppearAnimationMethod.invoke(row)); } catch (Throwable ignored) {}
+                        }
+                        boolean customOutline = false;
+                        if (sHasCustomOutlineMethod != null) {
+                            try { customOutline = Boolean.TRUE.equals(sHasCustomOutlineMethod.invoke(row)); } catch (Throwable ignored) {}
+                        }
+                        if (drawingAppear || customOutline) {
+                            hunAppearAnimating = true;
+                            boolean appliedRect = false;
+                            if (drawingAppear && sAppearAnimationRectField != null) {
+                                try {
+                                    Object rfObj = sAppearAnimationRectField.get(row);
+                                    if (rfObj instanceof RectF) {
+                                        RectF rf = (RectF) rfObj;
+                                        if (rf.right > rf.left && rf.bottom > rf.top) {
+                                            drawLeft = Math.max(drawLeft, Math.round(rf.left) - offX);
+                                            drawTop = Math.max(drawTop, Math.round(rf.top) - offY);
+                                            drawRight = Math.min(drawRight, Math.round(rf.right) - offX);
+                                            drawBottom = Math.min(drawBottom, Math.round(rf.bottom) - offY);
+                                            appliedRect = true;
+                                        } else {
+                                            // Animated rect collapsed to empty -> hide blur immediately
+                                            drawRight = drawLeft;
+                                            drawBottom = drawTop;
+                                            appliedRect = true;
+                                        }
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
+                            if (!appliedRect) {
+                                Rect oRect = getRowOutlineRect(row);
+                                if (oRect != null) {
+                                    if (oRect.right > oRect.left && oRect.bottom > oRect.top) {
+                                        drawLeft = Math.max(drawLeft, oRect.left - offX);
+                                        drawTop = Math.max(drawTop, oRect.top - offY);
+                                        drawRight = Math.min(drawRight, oRect.right - offX);
+                                        drawBottom = Math.min(drawBottom, oRect.bottom - offY);
+                                    } else if (drawingAppear) {
+                                        drawRight = drawLeft;
+                                        drawBottom = drawTop;
+                                    }
+                                }
+                            }
+                            if (sGetOutlineAlphaMethod != null) {
+                                try {
+                                    Object oa = sGetOutlineAlphaMethod.invoke(row);
+                                    if (oa instanceof Float) {
+                                        float f = (Float) oa;
+                                        if (f >= 0f && f < 1f) {
+                                            combinedAlpha *= f;
+                                        }
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                        if (row.getClipBounds(sTmpClipRect)) {
+                            drawLeft = Math.max(drawLeft, sTmpClipRect.left - offX);
+                            drawTop = Math.max(drawTop, sTmpClipRect.top - offY);
+                            drawRight = Math.min(drawRight, sTmpClipRect.right - offX);
+                            drawBottom = Math.min(drawBottom, sTmpClipRect.bottom - offY);
+                        }
+                        if (bgView.getClipBounds(sTmpClipRect)) {
+                            drawLeft = Math.max(drawLeft, sTmpClipRect.left);
+                            drawTop = Math.max(drawTop, sTmpClipRect.top);
+                            drawRight = Math.min(drawRight, sTmpClipRect.right);
+                            drawBottom = Math.min(drawBottom, sTmpClipRect.bottom);
+                        }
+                    }
+
+                    if (drawRight <= drawLeft || drawBottom <= drawTop || combinedAlpha < 0.01f) {
                         if (isHun) {
                             Object bdObj = bgView.getTag(TAG_KEY_BLUR_DRAWABLE);
                             if (bdObj instanceof Drawable) {
@@ -2312,7 +2395,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                     if (isHun) {
                         // Version 3: Floating Heads-Up Notification Card (Zero-lag motion & frosted glass)
                         renderHeadsUpCard(canvas, bgView, row, drawLeft, drawTop, drawRight, drawBottom,
-                                topRadius, bottomRadius, sClipPath, isDark, densityF, combinedAlpha);
+                                topRadius, bottomRadius, sClipPath, isDark, densityF, combinedAlpha, hunAppearAnimating);
                     } else {
                         // Version 2: Notification Shade System Card (100% Stock System Background, Zero Blur)
                         if (solidWeight > 0.01f) {
@@ -3106,7 +3189,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             Canvas canvas, View bgView, View row,
             int drawLeft, int drawTop, int drawRight, int drawBottom,
             float topRadius, float bottomRadius, Path clipPath,
-            boolean isDark, float densityF, float combinedAlpha) {
+            boolean isDark, float densityF, float combinedAlpha, boolean hunAppearAnimating) {
         bgView.setTag(TAG_KEY_BLUR_ACTIVE, Boolean.TRUE);
 
         // Frame-synchronized 120Hz tracking for Heads-Up notification appearance, dismissal and gestures
@@ -3165,9 +3248,11 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (tagVx instanceof Float) vx = (Float) tagVx;
 
         // Predictive lead shift: SurfaceFlinger applies blur on the next VSYNC frame,
-        // so we tell SurfaceFlinger where the moving & shrinking view will be on that next frame!
-        int leadY = Math.max(-150, Math.min(150, Math.round(vy * 1.15f)));
-        int leadX = Math.max(-150, Math.min(150, Math.round(vx * 1.15f)));
+        // so we tell SurfaceFlinger where the moving & shrinking view will be on that next frame.
+        // During Appear/Disappear (expand/shrink outline) animation, suppress lead overshoot so
+        // the blur rectangle stays strictly inside the animated notification bounds (never visible separately).
+        int leadY = hunAppearAnimating ? 0 : Math.max(-150, Math.min(150, Math.round(vy * 1.15f)));
+        int leadX = hunAppearAnimating ? 0 : Math.max(-150, Math.min(150, Math.round(vx * 1.15f)));
 
         float vTop = 0f;
         Object tagVTop = bgView.getTag(TAG_KEY_HUN_VELOCITY_TOP);
@@ -3177,8 +3262,8 @@ public class XposedInit implements IXposedHookLoadPackage {
         Object tagVBot = bgView.getTag(TAG_KEY_HUN_VELOCITY_BOT);
         if (tagVBot instanceof Float) vBot = (Float) tagVBot;
 
-        int leadTop = Math.max(-120, Math.min(120, Math.round(vTop * 1.15f)));
-        int leadBot = Math.max(-120, Math.min(120, Math.round(vBot * 1.15f)));
+        int leadTop = hunAppearAnimating ? 0 : Math.max(-120, Math.min(120, Math.round(vTop * 1.15f)));
+        int leadBot = hunAppearAnimating ? 0 : Math.max(-120, Math.min(120, Math.round(vBot * 1.15f)));
 
         int blurLeft = drawLeft + leadX;
         int blurTop = drawTop + leadY + leadTop;
@@ -3346,6 +3431,23 @@ public class XposedInit implements IXposedHookLoadPackage {
         return false;
     }
 
+    private static Rect getRowOutlineRect(View row) {
+        if (row == null) return null;
+        if (sOutlineRectField != null) {
+            try {
+                Object r = sOutlineRectField.get(row);
+                if (r instanceof Rect) return (Rect) r;
+            } catch (Throwable ignored) {}
+        }
+        if (sGetOutlineRectMethod != null) {
+            try {
+                Object r = sGetOutlineRectMethod.invoke(row);
+                if (r instanceof Rect) return (Rect) r;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
     private static boolean isRowHun(View row) {
         if (row == null) return false;
         try {
@@ -3366,6 +3468,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                 return true;
             }
         } catch (Throwable ignored) {}
+        if (Boolean.TRUE.equals(row.getTag(TAG_KEY_WAS_HUN)) && sIsDrawingAppearAnimationMethod != null) {
+            try {
+                if (Boolean.TRUE.equals(sIsDrawingAppearAnimationMethod.invoke(row))) {
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
 
         // Keep HUN blur active throughout the entire auto-hide / disappear shrink animation
         // when the shade is closed, even if isPinned / isHeadsUpAnimatingAway flips early
@@ -3409,6 +3518,13 @@ public class XposedInit implements IXposedHookLoadPackage {
         private float mEmaVx = 0f;
         private float mEmaVTop = 0f;
         private float mEmaVBot = 0f;
+        private float mLastAppearFrac = Float.NaN;
+        private float mLastOutlineAlpha = Float.NaN;
+        private int mLastOutL = Integer.MIN_VALUE, mLastOutT = Integer.MIN_VALUE;
+        private int mLastOutR = Integer.MIN_VALUE, mLastOutB = Integer.MIN_VALUE;
+        private final Rect mClipTmp = new Rect();
+        private int mLastClipL = Integer.MIN_VALUE, mLastClipT = Integer.MIN_VALUE;
+        private int mLastClipR = Integer.MIN_VALUE, mLastClipB = Integer.MIN_VALUE;
 
         HunPreDrawListener(View bgView, View row) {
             mBgViewRef = new WeakReference<>(bgView);
@@ -3465,8 +3581,62 @@ public class XposedInit implements IXposedHookLoadPackage {
                 int curTop = Math.max(bgTop, ct);
                 int curBot = cb > 0 ? (h - cb) : h;
 
+                // Track AppearAnimation / CustomOutline / ClipBounds for 1:1 shrink & expand sync
+                float appearFrac = -1f;
+                float outAlpha = 1f;
+                int oL = 0, oT = 0, oR = 0, oB = 0;
+                boolean drawingAppear = false;
+                if (sIsDrawingAppearAnimationMethod != null) {
+                    try { drawingAppear = Boolean.TRUE.equals(sIsDrawingAppearAnimationMethod.invoke(row)); } catch (Throwable ignored) {}
+                }
+                boolean customOutline = false;
+                if (sHasCustomOutlineMethod != null) {
+                    try { customOutline = Boolean.TRUE.equals(sHasCustomOutlineMethod.invoke(row)); } catch (Throwable ignored) {}
+                }
+                if (drawingAppear || customOutline) {
+                    if (sGetAppearAnimationFractionMethod != null) {
+                        try {
+                            Object af = sGetAppearAnimationFractionMethod.invoke(row);
+                            if (af instanceof Float) appearFrac = (Float) af;
+                        } catch (Throwable ignored) {}
+                    }
+                    if (sGetOutlineAlphaMethod != null) {
+                        try {
+                            Object oa = sGetOutlineAlphaMethod.invoke(row);
+                            if (oa instanceof Float) outAlpha = (Float) oa;
+                        } catch (Throwable ignored) {}
+                    }
+                    boolean gotRect = false;
+                    if (drawingAppear && sAppearAnimationRectField != null) {
+                        try {
+                            Object rfObj = sAppearAnimationRectField.get(row);
+                            if (rfObj instanceof RectF) {
+                                RectF rf = (RectF) rfObj;
+                                oL = Math.round(rf.left); oT = Math.round(rf.top);
+                                oR = Math.round(rf.right); oB = Math.round(rf.bottom);
+                                gotRect = true;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    if (!gotRect) {
+                        Rect or = getRowOutlineRect(row);
+                        if (or != null) {
+                            oL = or.left; oT = or.top; oR = or.right; oB = or.bottom;
+                        }
+                    }
+                }
+                int cL = 0, cT = 0, cR = 0, cB = 0;
+                if (row.getClipBounds(mClipTmp)) {
+                    cL = mClipTmp.left; cT = mClipTmp.top; cR = mClipTmp.right; cB = mClipTmp.bottom;
+                }
+
+                boolean outlineChanged = (appearFrac != mLastAppearFrac || outAlpha != mLastOutlineAlpha
+                        || oL != mLastOutL || oT != mLastOutT || oR != mLastOutR || oB != mLastOutB
+                        || cL != mLastClipL || cT != mLastClipT || cR != mLastClipR || cB != mLastClipB);
+
                 if (y != mLastY || x != mLastX || alpha != mLastAlpha || scaleX != mLastScaleX || scaleY != mLastScaleY
-                        || h != mLastActualHeight || w != mLastActualWidth || ct != mLastClipTop || cb != mLastClipBottom) {
+                        || h != mLastActualHeight || w != mLastActualWidth || ct != mLastClipTop || cb != mLastClipBottom
+                        || outlineChanged) {
                     float rawVy = !Float.isNaN(mLastY) ? (y - mLastY) : 0f;
                     float rawVx = !Float.isNaN(mLastX) ? (x - mLastX) : 0f;
                     float rawVTop = (mLastDrawTop != Integer.MIN_VALUE) ? (float) (curTop - mLastDrawTop) : 0f;
@@ -3494,6 +3664,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                     mLastClipBottom = cb;
                     mLastDrawTop = curTop;
                     mLastDrawBottom = curBot;
+                    mLastAppearFrac = appearFrac;
+                    mLastOutlineAlpha = outAlpha;
+                    mLastOutL = oL; mLastOutT = oT; mLastOutR = oR; mLastOutB = oB;
+                    mLastClipL = cL; mLastClipT = cT; mLastClipR = cR; mLastClipB = cB;
                     bgView.invalidate();
                 } else if (mEmaVy != 0f || mEmaVx != 0f || mEmaVTop != 0f || mEmaVBot != 0f) {
                     mEmaVy = 0f;
