@@ -227,6 +227,29 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static final int TAG_KEY_HUN_VELOCITY_TOP = 0x7f0b910e;
     private static final int TAG_KEY_HUN_VELOCITY_BOT = 0x7f0b910f;
     private static final int TAG_KEY_VOL_PREDRAW = 0x7f0b9110;
+    private static final int TAG_KEY_LS_PREDRAW = 0x7f0b9111;
+    private static final int TAG_KEY_HUN_PREDRAW = 0x7f0b9112;
+    private static final int TAG_KEY_LAST_CORNER_RADII = 0x7f0b9113;
+    private static final int TAG_KEY_HUN_BORDER_CACHE = 0x7f0b9114;
+    private static final int TAG_KEY_VOL_CAPTIONS_HIDDEN = 0x7f0b9115;
+
+    // Fast ThreadLocal guard replacing expensive Thread.getStackTrace() in Compose BackgroundKt hook
+    private static final ThreadLocal<Boolean> sInShortcutBg = new ThreadLocal<>();
+
+    // Cached Field[] per SceneTransition class: [fromContent, toContent, fromOrToScene, overlay]
+    private static final ConcurrentHashMap<Class<?>, Field[]> sTransitionFieldsCache = new ConcurrentHashMap<>();
+
+    // Cached Volume Dialog dimens
+    private static int sVolCornerRadiusPx = -1;
+    private static int sVolBlurRadiusPx = -1;
+    private static float sVolCachedDensity = -1f;
+
+    // Per-view HUN border gradient cache (prevents allocation thrashing when multiple HUNs are visible)
+    private static final class HunBorderCache {
+        LinearGradient grad;
+        int l, t, r, b;
+        boolean dark;
+    }
 
     // Cached Volume Dialog resource IDs for zero-overhead styling
     private static int sIdExpandContainer = -1;
@@ -383,19 +406,15 @@ public class XposedInit implements IXposedHookLoadPackage {
             Class<?> shortcutProviderClass = cl.loadClass("com.android.systemui.keyguard.ui.composable.elements.ShortcutElementProvider");
             ClassLoader composeCl = shortcutProviderClass.getClassLoader();
 
-            // Strip solid background plate from BackgroundKt
+            // Strip solid background plate from BackgroundKt ONLY when called inside ShortcutElementProvider.shortcutBackground
+            // (zero-overhead ThreadLocal guard instead of expensive Thread.getStackTrace() on every Compose view!)
             try {
                 Class<?> bgKtClass = composeCl.loadClass("androidx.compose.foundation.BackgroundKt");
                 XC_MethodHook stripBgHook = new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        StackTraceElement[] st = Thread.currentThread().getStackTrace();
-                        int maxCheck = Math.min(st.length, 12);
-                        for (int i = 0; i < maxCheck; i++) {
-                            if (st[i].getClassName().contains("ShortcutElementProvider")) {
-                                param.setResult(param.args[0]);
-                                return;
-                            }
+                        if (Boolean.TRUE.equals(sInShortcutBg.get())) {
+                            param.setResult(param.args[0]);
                         }
                     }
                 };
@@ -404,7 +423,6 @@ public class XposedInit implements IXposedHookLoadPackage {
                     if (m.getName().startsWith("background")) {
                         try {
                             XposedBridge.hookMethod(m, stripBgHook);
-                            Log.e(TAG, "Hooked BackgroundKt." + m.getName() + " to strip solid plate!");
                         } catch (Throwable t) {
                             Log.e(TAG, "Failed hooking BackgroundKt." + m.getName() + ": " + t);
                         }
@@ -414,18 +432,22 @@ public class XposedInit implements IXposedHookLoadPackage {
                 Log.e(TAG, "BackgroundKt hook error: " + t);
             }
 
-            // Hook shortcutBackground directly as a second line of defense
+            // Hook shortcutBackground directly as primary guard & second line of defense
             for (Method m : shortcutProviderClass.getDeclaredMethods()) {
                 if (m.getName().equals("shortcutBackground")) {
                     try {
                         m.setAccessible(true);
                         XposedBridge.hookMethod(m, new XC_MethodHook() {
                             @Override
+                            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                                sInShortcutBg.set(Boolean.TRUE);
+                            }
+                            @Override
                             protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                                sInShortcutBg.remove();
                                 param.setResult(param.args[0]);
                             }
                         });
-                        Log.e(TAG, "Successfully hooked shortcutBackground method!");
                     } catch (Throwable t) {
                         Log.e(TAG, "Failed hooking shortcutBackground: " + t);
                     }
@@ -703,23 +725,25 @@ public class XposedInit implements IXposedHookLoadPackage {
             Log.e(TAG, "VolumeDialogImpl hook check: " + t.getMessage());
         }
 
-        // Hook NTVolumeDialogSlidersViewBinder (Nothing OS custom slider view binder)
+        // Hook NTVolumeDialogSlidersViewBinder (Nothing OS custom slider view binder — bind/init only)
         try {
             Class<?> ntSlidersBinderCls = cl.loadClass("com.nothing.systemui.volume.dialog.sliders.ui.NTVolumeDialogSlidersViewBinder");
             for (Method m : ntSlidersBinderCls.getDeclaredMethods()) {
-                m.setAccessible(true);
-                XposedBridge.hookMethod(m, new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        for (Object arg : param.args) {
-                            if (arg instanceof View) {
-                                styleVolumeDialog((View) arg);
+                String mn = m.getName();
+                if (mn.equals("bind") || mn.equals("bindSlider") || mn.startsWith("bind$") || mn.equals("onCreate")) {
+                    m.setAccessible(true);
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            for (Object arg : param.args) {
+                                if (arg instanceof View) {
+                                    styleVolumeDialog((View) arg);
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                }
             }
-            Log.e(TAG, "NTVolumeDialogSlidersViewBinder hooked for volume blur!");
         } catch (Throwable t) {
             Log.e(TAG, "NTVolumeDialogSlidersViewBinder hook check: " + t.getMessage());
         }
@@ -788,23 +812,24 @@ public class XposedInit implements IXposedHookLoadPackage {
             Log.e(TAG, "VolumeDialogRingerViewBinder hook check: " + t.getMessage());
         }
 
-        // Hook VolumeDialogSettingsButtonViewBinder
+        // Hook VolumeDialogSettingsButtonViewBinder (bind only)
         try {
             Class<?> settingsBinderCls = cl.loadClass("com.android.systemui.volume.dialog.settings.ui.binder.VolumeDialogSettingsButtonViewBinder");
             for (Method m : settingsBinderCls.getDeclaredMethods()) {
-                m.setAccessible(true);
-                XposedBridge.hookMethod(m, new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        for (Object arg : param.args) {
-                            if (arg instanceof View) {
-                                styleVolumeDialog((View) arg);
+                if (m.getName().equals("bind")) {
+                    m.setAccessible(true);
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            for (Object arg : param.args) {
+                                if (arg instanceof View) {
+                                    styleVolumeDialog((View) arg);
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                }
             }
-            Log.e(TAG, "VolumeDialogSettingsButtonViewBinder hooked for frosted glass styling!");
         } catch (Throwable t) {
             Log.e(TAG, "VolumeDialogSettingsButtonViewBinder hook check: " + t.getMessage());
         }
@@ -990,7 +1015,6 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 long flag = (Long) param.args[0];
                                 boolean enabled = (Boolean) param.args[1];
                                 if ((flag & 8L) != 0) {
-                                    Log.e(TAG, "SysUiState.setFlag(8L, " + enabled + ")");
                                     onBouncerShowingChanged(enabled, "SysUiState.setFlag");
                                 }
                             }
@@ -1207,17 +1231,28 @@ public class XposedInit implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {}
 
             // 1:1 Synchronized Fade-Out for Bouncer Transitions (matching widgets & bottom buttons)
+            // Fast early-out when not on Lockscreen + cached Field[] per transition class
             XC_MethodHook progressHook = new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    if (sStatusBarState != 1 || !sScreenAwake) return;
                     Object res = param.getResult();
                     if (res instanceof Float) {
-                        float progress = (Float) res;
-                        Object from = extractContent(param.thisObject, "fromContent");
-                        Object to = extractContent(param.thisObject, "toContent");
-                        if (from == null) from = extractContent(param.thisObject, "fromOrToScene");
-                        if (to == null) to = extractContent(param.thisObject, "overlay");
-                        handleBouncerTransitionProgress(from, to, progress, param.thisObject.getClass().getSimpleName());
+                        Object target = param.thisObject;
+                        if (target == null) return;
+                        Field[] fields = getTransitionFields(target.getClass());
+                        Object from = null, to = null;
+                        try { if (fields[0] != null) from = fields[0].get(target); } catch (Throwable ignored) {}
+                        try { if (fields[1] != null) to = fields[1].get(target); } catch (Throwable ignored) {}
+                        if (from == null) {
+                            try { if (fields[2] != null) from = fields[2].get(target); } catch (Throwable ignored) {}
+                        }
+                        if (to == null) {
+                            try { if (fields[3] != null) to = fields[3].get(target); } catch (Throwable ignored) {}
+                        }
+                        if (from != null || to != null) {
+                            handleBouncerTransitionProgress(from, to, (Float) res, target.getClass().getSimpleName());
+                        }
                     }
                 }
             };
@@ -1380,11 +1415,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         sNsslView = (View) param.thisObject;
-                        if (param.args.length > 0 && param.args[0] instanceof Float) {
+                        if (sStatusBarState == 1 && sScreenAwake && param.args.length > 0 && param.args[0] instanceof Float) {
                             float alpha = (Float) param.args[0];
-                            if (alpha < 0.05f && sScreenAwake && sStatusBarState == 1) {
+                            if (alpha < 0.05f && !sNotificationBlursCleared) {
+                                sNotificationBlursCleared = true;
                                 clearAllNotificationBlurs();
-                            } else if (alpha > 0.05f && sStatusBarState == 1 && sScreenAwake) {
+                            } else if (alpha > 0.05f && sNotificationBlursCleared) {
+                                sNotificationBlursCleared = false;
                                 invalidateNotificationStack();
                             }
                         }
@@ -1394,11 +1431,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         sNsslView = (View) param.thisObject;
-                        if (param.args.length > 0 && param.args[0] instanceof Float) {
+                        if (sStatusBarState == 1 && sScreenAwake && param.args.length > 0 && param.args[0] instanceof Float) {
                             float alpha = (Float) param.args[0];
-                            if (alpha < 0.05f && sScreenAwake && sStatusBarState == 1) {
+                            if (alpha < 0.05f && !sNotificationBlursCleared) {
+                                sNotificationBlursCleared = true;
                                 clearAllNotificationBlurs();
-                            } else if (alpha > 0.05f && sStatusBarState == 1 && sScreenAwake) {
+                            } else if (alpha > 0.05f && sNotificationBlursCleared) {
+                                sNotificationBlursCleared = false;
                                 invalidateNotificationStack();
                             }
                         }
@@ -1434,11 +1473,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                 XposedBridge.hookAllMethods(sncCls, "setAlpha", new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        if (param.args.length > 0 && param.args[0] instanceof Float) {
+                        if (sStatusBarState == 1 && sScreenAwake && param.args.length > 0 && param.args[0] instanceof Float) {
                             float alpha = (Float) param.args[0];
-                            if (alpha < 0.05f && sScreenAwake && sStatusBarState == 1) {
+                            if (alpha < 0.05f && !sNotificationBlursCleared) {
+                                sNotificationBlursCleared = true;
                                 clearAllNotificationBlurs();
-                            } else if (alpha > 0.05f && sStatusBarState == 1 && sScreenAwake) {
+                            } else if (alpha > 0.05f && sNotificationBlursCleared) {
+                                sNotificationBlursCleared = false;
                                 invalidateNotificationStack();
                             }
                         }
@@ -1688,41 +1729,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                 });
             } catch (Throwable ignored) {}
 
-            // PropertyAnimator, touch helper and detach tracking for Heads-Up notification rows
-
-            // Hook PropertyAnimator only for Heads-Up notification rows to track animated motion
-            try {
-                Class<?> paCls = cl.loadClass("com.android.systemui.statusbar.notification.PropertyAnimator");
-                Class<?> apCls = cl.loadClass("com.android.systemui.statusbar.notification.AnimatableProperty");
-                final Method getAnimTagMethod = apCls.getMethod("getAnimatorTag");
-                getAnimTagMethod.setAccessible(true);
-                XposedBridge.hookAllMethods(paCls, "startAnimation", new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                        if (param.args.length > 1 && param.args[0] instanceof View && param.args[1] != null) {
-                            final View targetView = (View) param.args[0];
-                            if (isRowHun(targetView)) {
-                                int tag = (Integer) getAnimTagMethod.invoke(param.args[1]);
-                                Object anim = targetView.getTag(tag);
-                                if (anim instanceof ValueAnimator) {
-                                    ValueAnimator va = (ValueAnimator) anim;
-                                    va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                                        @Override
-                                        public void onAnimationUpdate(ValueAnimator animation) {
-                                            if (sBackgroundNormalField != null) {
-                                                try {
-                                                    View bgNormal = (View) sBackgroundNormalField.get(targetView);
-                                                    if (bgNormal != null) bgNormal.invalidate();
-                                                } catch (Throwable ignored) {}
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                        }
-                    }
-                });
-            } catch (Throwable ignored) {}
+            // Touch helper and detach tracking for Heads-Up notification rows
+            // (120Hz animation tracking is handled cleanly by HunPreDrawListener without accumulating ValueAnimator listeners)
 
             // Hook HeadsUpTouchHelper fly away and touch tracking
             try {
@@ -1850,7 +1858,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                             } catch (Throwable ignored) {}
                         }
                     }
-                    if (sAmbientState == null) {
+                    if (sAmbientState == null && !sAmbientStateLookupAttempted) {
+                        sAmbientStateLookupAttempted = true;
                         try {
                             ClassLoader bcl = bgView.getContext().getClassLoader();
                             Class<?> depCls = bcl.loadClass("com.android.systemui.Dependency");
@@ -1899,10 +1908,11 @@ public class XposedInit implements IXposedHookLoadPackage {
                             || (row != null && row.getClass().getName().contains("Shelf"))
                             || (shelfCls != null && row != null && shelfCls.isAssignableFrom(row.getClass()));
 
-                    // Fast-path for pure Shade mode (Home / App -> Notification Shade):
-                    // Skip all view-tree walks, reflection, and clipPath overhead, and let stock
-                    // NotificationBackgroundView.onDraw execute natively at full 120Hz!
-                    if (sStatusBarStateController != null && getCurrentStatusBarState() == 0 && sStatusBarState == 0) {
+                    // Fast-path for BOTH Shade modes (Home/App -> Shade [0] AND Lockscreen -> Shade [2]):
+                    // Notifications in the notification shade must be 100% native stock system cards (zero blur,
+                    // zero clipPath, zero view-tree walks) at full 120Hz!
+                    int fastState = (sStatusBarStateController != null) ? getCurrentStatusBarState() : sStatusBarState;
+                    if ((fastState == 0 && sStatusBarState == 0) || (fastState == 2 && sStatusBarState == 2)) {
                         if (isShelf || !isRowHun(row)) {
                             if (Boolean.TRUE.equals(bgView.getTag(TAG_KEY_BLUR_ACTIVE))) {
                                 cleanupBlur(bgView);
@@ -1927,11 +1937,15 @@ public class XposedInit implements IXposedHookLoadPackage {
                             if (sIdChildrenContainer <= 0) sIdChildrenContainer = ctx.getResources().getIdentifier("notification_children_container", "id", "com.android.systemui");
                         }
 
-                        // Fast check via row.isChildInGroup() method first
+                        // Fast check via row.isChildInGroup() method first; only walk hierarchy if reflection unavailable
+                        boolean childChecked = false;
                         if (row != null && sIsChildInGroupMethod != null) {
-                            try { isChildOfGroup = (Boolean) sIsChildInGroupMethod.invoke(row); } catch (Throwable ignored) {}
+                            try {
+                                isChildOfGroup = (Boolean) sIsChildInGroupMethod.invoke(row);
+                                childChecked = true;
+                            } catch (Throwable ignored) {}
                         }
-                        if (!isChildOfGroup) {
+                        if (!childChecked) {
                             ViewParent pWalker = (row != null) ? row.getParent() : bgView.getParent();
                             while (pWalker != null) {
                                 if (pWalker instanceof View) {
@@ -2126,19 +2140,6 @@ public class XposedInit implements IXposedHookLoadPackage {
                             try { showNoBg = (Boolean) sIsShowNoBackgroundMethod.invoke(row); } catch (Throwable ignored) {}
                         } else if (sShowNoBackgroundField != null) {
                             try { showNoBg = sShowNoBackgroundField.getBoolean(row); } catch (Throwable ignored) {}
-                        }
-                        if (!showNoBg) {
-                            try {
-                                boolean isChild = (sIsChildInGroupMethod != null) ? (Boolean) sIsChildInGroupMethod.invoke(row)
-                                        : (Boolean) XposedHelpers.callMethod(row, "isChildInGroup");
-                                if (isChild) {
-                                    boolean groupExpanded = (sIsGroupExpandedMethod != null) ? (Boolean) sIsGroupExpandedMethod.invoke(row)
-                                            : (Boolean) XposedHelpers.callMethod(row, "isGroupExpanded");
-                                    if (!groupExpanded) {
-                                        showNoBg = true;
-                                    }
-                                }
-                            } catch (Throwable ignored) {}
                         }
                     }
                     if (showNoBg && !isShelf) {
@@ -2610,16 +2611,21 @@ public class XposedInit implements IXposedHookLoadPackage {
 
                     Resources res = ctx.getResources();
                     float density = res.getDisplayMetrics().density;
-                    int cornerRadius = Math.round(29.0f * density);
-                    int blurRadius = Math.round(26.0f * density);
-                    try {
-                        int rId = res.getIdentifier("volume_dialog_panel_width_half", "dimen", "com.android.systemui");
-                        if (rId != 0) cornerRadius = res.getDimensionPixelSize(rId);
-                    } catch (Throwable ignored) {}
-                    try {
-                        int bId = res.getIdentifier("volume_dialog_background_surface_blur_radius", "dimen", "com.android.systemui");
-                        if (bId != 0) blurRadius = res.getDimensionPixelSize(bId);
-                    } catch (Throwable ignored) {}
+                    if (sVolCachedDensity != density || sVolCornerRadiusPx <= 0 || sVolBlurRadiusPx <= 0) {
+                        sVolCachedDensity = density;
+                        sVolCornerRadiusPx = Math.round(29.0f * density);
+                        sVolBlurRadiusPx = Math.round(26.0f * density);
+                        try {
+                            int rId = res.getIdentifier("volume_dialog_panel_width_half", "dimen", "com.android.systemui");
+                            if (rId != 0) sVolCornerRadiusPx = res.getDimensionPixelSize(rId);
+                        } catch (Throwable ignored) {}
+                        try {
+                            int bId = res.getIdentifier("volume_dialog_background_surface_blur_radius", "dimen", "com.android.systemui");
+                            if (bId != 0) sVolBlurRadiusPx = res.getDimensionPixelSize(bId);
+                        } catch (Throwable ignored) {}
+                    }
+                    int cornerRadius = sVolCornerRadiusPx;
+                    int blurRadius = sVolBlurRadiusPx;
 
                     if (capsuleView.getWidth() > 0) {
                         int halfW = capsuleView.getWidth() / 2;
@@ -2825,8 +2831,11 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
         }
 
-        // 6. Deep scan and hide all Live Captions buttons and parent capsules
-        styleAllCaptionsViews(root);
+        // 6. Deep scan and hide all Live Captions buttons and parent capsules (once per dialog root)
+        if (!Boolean.TRUE.equals(root.getTag(TAG_KEY_VOL_CAPTIONS_HIDDEN))) {
+            root.setTag(TAG_KEY_VOL_CAPTIONS_HIDDEN, Boolean.TRUE);
+            styleAllCaptionsViews(root);
+        }
     }
 
     private static void styleAllCaptionsViews(View v) {
@@ -2924,14 +2933,19 @@ public class XposedInit implements IXposedHookLoadPackage {
         bgView.setTag(TAG_KEY_BLUR_ACTIVE, Boolean.TRUE);
 
         // Attach dynamic 120Hz position sync so wallpaper blur slides seamlessly during
-        // notification dismiss / collapse / rearrange animations (no baked/stale wallpaper jump!)
-        synchronized (sLsPreDrawListeners) {
-            if (!sLsPreDrawListeners.containsKey(bgView)) {
-                ViewTreeObserver vto = bgView.getViewTreeObserver();
-                if (vto != null && vto.isAlive()) {
-                    LockscreenPreDrawListener listener = new LockscreenPreDrawListener(bgView, row);
-                    vto.addOnPreDrawListener(listener);
-                    sLsPreDrawListeners.put(bgView, listener);
+        // notification dismiss / collapse / rearrange animations (zero lock contention after attach)
+        if (!Boolean.TRUE.equals(bgView.getTag(TAG_KEY_LS_PREDRAW))) {
+            synchronized (sLsPreDrawListeners) {
+                if (!sLsPreDrawListeners.containsKey(bgView)) {
+                    ViewTreeObserver vto = bgView.getViewTreeObserver();
+                    if (vto != null && vto.isAlive()) {
+                        LockscreenPreDrawListener listener = new LockscreenPreDrawListener(bgView, row);
+                        vto.addOnPreDrawListener(listener);
+                        sLsPreDrawListeners.put(bgView, listener);
+                        bgView.setTag(TAG_KEY_LS_PREDRAW, Boolean.TRUE);
+                    }
+                } else {
+                    bgView.setTag(TAG_KEY_LS_PREDRAW, Boolean.TRUE);
                 }
             }
         }
@@ -3096,13 +3110,18 @@ public class XposedInit implements IXposedHookLoadPackage {
         bgView.setTag(TAG_KEY_BLUR_ACTIVE, Boolean.TRUE);
 
         // Frame-synchronized 120Hz tracking for Heads-Up notification appearance, dismissal and gestures
-        synchronized (sHunPreDrawListeners) {
-            if (!sHunPreDrawListeners.containsKey(bgView)) {
-                ViewTreeObserver vto = bgView.getViewTreeObserver();
-                if (vto != null && vto.isAlive()) {
-                    HunPreDrawListener listener = new HunPreDrawListener(bgView, row);
-                    vto.addOnPreDrawListener(listener);
-                    sHunPreDrawListeners.put(bgView, listener);
+        if (!Boolean.TRUE.equals(bgView.getTag(TAG_KEY_HUN_PREDRAW))) {
+            synchronized (sHunPreDrawListeners) {
+                if (!sHunPreDrawListeners.containsKey(bgView)) {
+                    ViewTreeObserver vto = bgView.getViewTreeObserver();
+                    if (vto != null && vto.isAlive()) {
+                        HunPreDrawListener listener = new HunPreDrawListener(bgView, row);
+                        vto.addOnPreDrawListener(listener);
+                        sHunPreDrawListeners.put(bgView, listener);
+                        bgView.setTag(TAG_KEY_HUN_PREDRAW, Boolean.TRUE);
+                    }
+                } else {
+                    bgView.setTag(TAG_KEY_HUN_PREDRAW, Boolean.TRUE);
                 }
             }
         }
@@ -3177,19 +3196,35 @@ public class XposedInit implements IXposedHookLoadPackage {
                 float blurMaxRadius = (blurBottom - blurTop) / 2.0f;
                 float effTopRadius = Math.min(topRadius, blurMaxRadius);
                 float effBottomRadius = Math.min(bottomRadius, blurMaxRadius);
-                if (sSetBlurRadiusMethod != null) {
-                    try { sSetBlurRadiusMethod.invoke(blurDrawable, blurRadius); } catch (Throwable ignored) {}
-                }
-                if (sSetCornerRadiusMethod != null) {
-                    try {
-                        sSetCornerRadiusMethod.invoke(blurDrawable, effTopRadius, effTopRadius, effBottomRadius, effBottomRadius);
-                    } catch (Throwable ignored) {
-                        if (sSetCornerRadiusSingleMethod != null) {
-                            try { sSetCornerRadiusSingleMethod.invoke(blurDrawable, effTopRadius); } catch (Throwable ignored2) {}
-                        }
+
+                Integer lastBlurR = (Integer) bgView.getTag(TAG_KEY_LAST_BLUR_RADIUS);
+                if (lastBlurR == null || lastBlurR != blurRadius) {
+                    if (sSetBlurRadiusMethod != null) {
+                        try { sSetBlurRadiusMethod.invoke(blurDrawable, blurRadius); } catch (Throwable ignored) {}
                     }
-                } else if (sSetCornerRadiusSingleMethod != null) {
-                    try { sSetCornerRadiusSingleMethod.invoke(blurDrawable, effTopRadius); } catch (Throwable ignored) {}
+                    bgView.setTag(TAG_KEY_LAST_BLUR_RADIUS, blurRadius);
+                }
+
+                float[] lastCorners = (float[]) bgView.getTag(TAG_KEY_LAST_CORNER_RADII);
+                if (lastCorners == null || Math.abs(lastCorners[0] - effTopRadius) > 0.25f
+                        || Math.abs(lastCorners[1] - effBottomRadius) > 0.25f) {
+                    if (sSetCornerRadiusMethod != null) {
+                        try {
+                            sSetCornerRadiusMethod.invoke(blurDrawable, effTopRadius, effTopRadius, effBottomRadius, effBottomRadius);
+                        } catch (Throwable ignored) {
+                            if (sSetCornerRadiusSingleMethod != null) {
+                                try { sSetCornerRadiusSingleMethod.invoke(blurDrawable, effTopRadius); } catch (Throwable ignored2) {}
+                            }
+                        }
+                    } else if (sSetCornerRadiusSingleMethod != null) {
+                        try { sSetCornerRadiusSingleMethod.invoke(blurDrawable, effTopRadius); } catch (Throwable ignored) {}
+                    }
+                    if (lastCorners == null) {
+                        lastCorners = new float[2];
+                        bgView.setTag(TAG_KEY_LAST_CORNER_RADII, lastCorners);
+                    }
+                    lastCorners[0] = effTopRadius;
+                    lastCorners[1] = effBottomRadius;
                 }
 
                 blurDrawable.setBounds(blurLeft, blurTop, blurRight, blurBottom);
@@ -3227,25 +3262,30 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
         }
 
-        // 5. Crisp directional specular glass border highlight (Nothing OS design signature)
+        // 5. Crisp directional specular glass border highlight (per-view cached LinearGradient)
         if (alpha255 > 0) {
-            if (sCachedHunBorderGrad == null
-                    || sCachedBorderL != drawLeft || sCachedBorderT != drawTop
-                    || sCachedBorderR != drawRight || sCachedBorderB != drawBottom
-                    || sCachedBorderDark != isDark) {
+            HunBorderCache bc = (HunBorderCache) bgView.getTag(TAG_KEY_HUN_BORDER_CACHE);
+            if (bc == null) {
+                bc = new HunBorderCache();
+                bgView.setTag(TAG_KEY_HUN_BORDER_CACHE, bc);
+            }
+            if (bc.grad == null
+                    || bc.l != drawLeft || bc.t != drawTop
+                    || bc.r != drawRight || bc.b != drawBottom
+                    || bc.dark != isDark) {
                 int[] gradColors = isDark
                         ? new int[]{0x64FFFFFF, 0x20FFFFFF, 0x36FFFFFF}
                         : new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
-                sCachedHunBorderGrad = new LinearGradient(
+                bc.grad = new LinearGradient(
                         drawLeft, drawTop, drawRight, drawBottom,
                         gradColors, new float[]{0.0f, 0.48f, 1.0f}, Shader.TileMode.CLAMP);
-                sCachedBorderL = drawLeft;
-                sCachedBorderT = drawTop;
-                sCachedBorderR = drawRight;
-                sCachedBorderB = drawBottom;
-                sCachedBorderDark = isDark;
-                sHunBorderPaint.setShader(sCachedHunBorderGrad);
+                bc.l = drawLeft;
+                bc.t = drawTop;
+                bc.r = drawRight;
+                bc.b = drawBottom;
+                bc.dark = isDark;
             }
+            sHunBorderPaint.setShader(bc.grad);
             sHunBorderPaint.setAlpha(alpha255);
             sHunBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * densityF));
             canvas.drawPath(clipPath, sHunBorderPaint);
@@ -3365,6 +3405,10 @@ public class XposedInit implements IXposedHookLoadPackage {
         private int mLastClipBottom = -1;
         private int mLastDrawTop = Integer.MIN_VALUE;
         private int mLastDrawBottom = Integer.MIN_VALUE;
+        private float mEmaVy = 0f;
+        private float mEmaVx = 0f;
+        private float mEmaVTop = 0f;
+        private float mEmaVBot = 0f;
 
         HunPreDrawListener(View bgView, View row) {
             mBgViewRef = new WeakReference<>(bgView);
@@ -3423,15 +3467,21 @@ public class XposedInit implements IXposedHookLoadPackage {
 
                 if (y != mLastY || x != mLastX || alpha != mLastAlpha || scaleX != mLastScaleX || scaleY != mLastScaleY
                         || h != mLastActualHeight || w != mLastActualWidth || ct != mLastClipTop || cb != mLastClipBottom) {
-                    float vy = !Float.isNaN(mLastY) ? (y - mLastY) : 0f;
-                    float vx = !Float.isNaN(mLastX) ? (x - mLastX) : 0f;
-                    float vTop = (mLastDrawTop != Integer.MIN_VALUE) ? (float) (curTop - mLastDrawTop) : 0f;
-                    float vBot = (mLastDrawBottom != Integer.MIN_VALUE) ? (float) (curBot - mLastDrawBottom) : 0f;
+                    float rawVy = !Float.isNaN(mLastY) ? (y - mLastY) : 0f;
+                    float rawVx = !Float.isNaN(mLastX) ? (x - mLastX) : 0f;
+                    float rawVTop = (mLastDrawTop != Integer.MIN_VALUE) ? (float) (curTop - mLastDrawTop) : 0f;
+                    float rawVBot = (mLastDrawBottom != Integer.MIN_VALUE) ? (float) (curBot - mLastDrawBottom) : 0f;
 
-                    bgView.setTag(TAG_KEY_HUN_VELOCITY_Y, vy);
-                    bgView.setTag(TAG_KEY_HUN_VELOCITY_X, vx);
-                    bgView.setTag(TAG_KEY_HUN_VELOCITY_TOP, vTop);
-                    bgView.setTag(TAG_KEY_HUN_VELOCITY_BOT, vBot);
+                    // Exponential moving average smoothing eliminates 1-frame overshoot at sharp swipe stops
+                    mEmaVy = 0.65f * rawVy + 0.35f * mEmaVy;
+                    mEmaVx = 0.65f * rawVx + 0.35f * mEmaVx;
+                    mEmaVTop = 0.65f * rawVTop + 0.35f * mEmaVTop;
+                    mEmaVBot = 0.65f * rawVBot + 0.35f * mEmaVBot;
+
+                    bgView.setTag(TAG_KEY_HUN_VELOCITY_Y, mEmaVy);
+                    bgView.setTag(TAG_KEY_HUN_VELOCITY_X, mEmaVx);
+                    bgView.setTag(TAG_KEY_HUN_VELOCITY_TOP, mEmaVTop);
+                    bgView.setTag(TAG_KEY_HUN_VELOCITY_BOT, mEmaVBot);
 
                     mLastY = y;
                     mLastX = x;
@@ -3445,11 +3495,16 @@ public class XposedInit implements IXposedHookLoadPackage {
                     mLastDrawTop = curTop;
                     mLastDrawBottom = curBot;
                     bgView.invalidate();
-                } else {
+                } else if (mEmaVy != 0f || mEmaVx != 0f || mEmaVTop != 0f || mEmaVBot != 0f) {
+                    mEmaVy = 0f;
+                    mEmaVx = 0f;
+                    mEmaVTop = 0f;
+                    mEmaVBot = 0f;
                     bgView.setTag(TAG_KEY_HUN_VELOCITY_Y, 0f);
                     bgView.setTag(TAG_KEY_HUN_VELOCITY_X, 0f);
                     bgView.setTag(TAG_KEY_HUN_VELOCITY_TOP, 0f);
                     bgView.setTag(TAG_KEY_HUN_VELOCITY_BOT, 0f);
+                    bgView.invalidate();
                 }
             }
             return true;
@@ -3584,6 +3639,27 @@ public class XposedInit implements IXposedHookLoadPackage {
             if (dbg != null) return dbg.toString().toLowerCase();
         } catch (Throwable ignored) {}
         return obj.toString().toLowerCase();
+    }
+
+    private static Field[] getTransitionFields(Class<?> cls) {
+        Field[] cached = sTransitionFieldsCache.get(cls);
+        if (cached != null) return cached;
+        Field[] arr = new Field[4];
+        String[] names = {"fromContent", "toContent", "fromOrToScene", "overlay"};
+        for (int i = 0; i < names.length; i++) {
+            Class<?> c = cls;
+            while (c != null && c != Object.class) {
+                try {
+                    Field f = c.getDeclaredField(names[i]);
+                    f.setAccessible(true);
+                    arr[i] = f;
+                    break;
+                } catch (Throwable ignored) {}
+                c = c.getSuperclass();
+            }
+        }
+        sTransitionFieldsCache.put(cls, arr);
+        return arr;
     }
 
     private static Object extractContent(Object target, String fieldName) {
@@ -3745,39 +3821,13 @@ public class XposedInit implements IXposedHookLoadPackage {
             try {
                 synchronized (sAllNotificationBackgrounds) {
                     for (View bg : sAllNotificationBackgrounds) {
-                        if (bg != null) {
+                        if (bg != null && bg.isAttachedToWindow()) {
                             bg.invalidate();
-                            ViewParent p = bg.getParent();
-                            if (p instanceof View) {
-                                ((View) p).invalidate();
-                            }
                         }
                     }
                 }
                 if (sNsslView != null) {
                     sNsslView.invalidate();
-                    if (sNsslView instanceof ViewGroup) {
-                        ViewGroup vg = (ViewGroup) sNsslView;
-                        int count = vg.getChildCount();
-                        for (int i = 0; i < count; i++) {
-                            View child = vg.getChildAt(i);
-                            if (child != null) {
-                                child.invalidate();
-                                if (child instanceof ViewGroup) {
-                                    ViewGroup cvg = (ViewGroup) child;
-                                    for (int j = 0; j < cvg.getChildCount(); j++) {
-                                        View sub = cvg.getChildAt(j);
-                                        if (sub != null) sub.invalidate();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    View root = sNsslView.getRootView();
-                    if (root != null) root.invalidate();
-                }
-                if (sRootWindowView != null) {
-                    sRootWindowView.invalidate();
                 }
             } catch (Throwable ignored) {}
         }
@@ -3851,6 +3901,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     }
 
     private static void handleGoingToSleep() {
+        if (!sScreenAwake) return;
         sScreenAwake = false;
         sNotificationBlursCleared = true;
         sFractionToShade = 0f;
@@ -3887,6 +3938,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     };
 
     private static void handleWakingUp() {
+        if (sScreenAwake) return;
         sScreenAwake = true;
         sNotificationBlursCleared = false;
         sFractionToShade = 0f;
@@ -3977,6 +4029,10 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     private static void cleanupBlur(View bgView) {
         if (bgView == null) return;
+        bgView.setTag(TAG_KEY_HUN_PREDRAW, null);
+        bgView.setTag(TAG_KEY_LS_PREDRAW, null);
+        bgView.setTag(TAG_KEY_LAST_BLUR_RADIUS, null);
+        bgView.setTag(TAG_KEY_LAST_CORNER_RADII, null);
         synchronized (sHunPreDrawListeners) {
             ViewTreeObserver.OnPreDrawListener l = sHunPreDrawListeners.remove(bgView);
             if (l != null) {
