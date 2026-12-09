@@ -201,6 +201,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static Field sOutlineRectField = null;
     private static Field sAppearAnimationRectField = null;
     private static final Rect sTmpClipRect = new Rect();
+    private static volatile long sLastHunDiagUptime = 0L;
     private static Method sIsChildInGroupMethod = null;
     private static Method sIsGroupExpandedMethod = null;
     private static Field sShelfActualWidthField = null;
@@ -2221,8 +2222,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                     int drawBottom = clipBottom > 0 ? (actualHeight - clipBottom) : actualHeight;
 
                     // 1:1 Appear / Disappear & Custom Outline bounds sync for Floating HUNs:
-                    // SurfaceFlinger BackgroundBlurDrawable ignores ViewOutlineProvider clipping, so we must
-                    // intersect draw bounds & alpha with ActivatableNotificationView's animated outline/clip rect!
+                    // Nothing OS 5.0 animates HUN expand/shrink via ExpandableOutlineView.mOutlineRect (0 -> 248 -> 0).
                     boolean hunAppearAnimating = false;
                     if (isHun && row != null) {
                         int offX = bgView.getLeft();
@@ -2236,52 +2236,18 @@ public class XposedInit implements IXposedHookLoadPackage {
                             try { customOutline = Boolean.TRUE.equals(sHasCustomOutlineMethod.invoke(row)); } catch (Throwable ignored) {}
                         }
                         if (drawingAppear || customOutline) {
-                            hunAppearAnimating = true;
-                            boolean appliedRect = false;
-                            if (drawingAppear && sAppearAnimationRectField != null) {
-                                try {
-                                    Object rfObj = sAppearAnimationRectField.get(row);
-                                    if (rfObj instanceof RectF) {
-                                        RectF rf = (RectF) rfObj;
-                                        if (rf.right > rf.left && rf.bottom > rf.top) {
-                                            drawLeft = Math.max(drawLeft, Math.round(rf.left) - offX);
-                                            drawTop = Math.max(drawTop, Math.round(rf.top) - offY);
-                                            drawRight = Math.min(drawRight, Math.round(rf.right) - offX);
-                                            drawBottom = Math.min(drawBottom, Math.round(rf.bottom) - offY);
-                                            appliedRect = true;
-                                        } else {
-                                            // Animated rect collapsed to empty -> hide blur immediately
-                                            drawRight = drawLeft;
-                                            drawBottom = drawTop;
-                                            appliedRect = true;
-                                        }
-                                    }
-                                } catch (Throwable ignored) {}
-                            }
-                            if (!appliedRect) {
-                                Rect oRect = getRowOutlineRect(row);
-                                if (oRect != null) {
-                                    if (oRect.right > oRect.left && oRect.bottom > oRect.top) {
-                                        drawLeft = Math.max(drawLeft, oRect.left - offX);
-                                        drawTop = Math.max(drawTop, oRect.top - offY);
-                                        drawRight = Math.min(drawRight, oRect.right - offX);
-                                        drawBottom = Math.min(drawBottom, oRect.bottom - offY);
-                                    } else if (drawingAppear) {
-                                        drawRight = drawLeft;
-                                        drawBottom = drawTop;
-                                    }
+                            Rect oRect = getRowOutlineRect(row);
+                            if (oRect != null) {
+                                hunAppearAnimating = true;
+                                if (oRect.right > oRect.left + 2 && oRect.bottom > oRect.top + 2) {
+                                    drawLeft = Math.max(drawLeft, oRect.left - offX);
+                                    drawTop = Math.max(drawTop, oRect.top - offY);
+                                    drawRight = Math.min(drawRight, oRect.right - offX);
+                                    drawBottom = Math.min(drawBottom, oRect.bottom - offY);
+                                } else {
+                                    // 0px start/end frame of expand/shrink animation -> hide cleanly without full-height flash
+                                    drawBottom = drawTop;
                                 }
-                            }
-                            if (sGetOutlineAlphaMethod != null) {
-                                try {
-                                    Object oa = sGetOutlineAlphaMethod.invoke(row);
-                                    if (oa instanceof Float) {
-                                        float f = (Float) oa;
-                                        if (f >= 0f && f < 1f) {
-                                            combinedAlpha *= f;
-                                        }
-                                    }
-                                } catch (Throwable ignored) {}
                             }
                         }
                         if (row.getClipBounds(sTmpClipRect)) {
@@ -2967,6 +2933,19 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (newState == 1) {
             sLsToShadeProgress = 0f;
             sFractionToShade = 0f;
+            // Refresh FrostedBackdropDrawable instances when returning to Lockscreen (0/2 -> 1)
+            // so Nothing OS FrostedBackdropProvider re-binds its active lockscreen wallpaper texture!
+            if (oldState != 1) {
+                leftDrawable = null;
+                rightDrawable = null;
+                synchronized (sAllNotificationBackgrounds) {
+                    for (View bg : sAllNotificationBackgrounds) {
+                        if (bg != null) {
+                            bg.setTag(TAG_KEY_FROSTED_DRAWABLE, null);
+                        }
+                    }
+                }
+            }
             if (sAmbientState != null) {
                 if (sLStoShadeProgressField != null) {
                     try { sLStoShadeProgressField.setFloat(sAmbientState, 0f); } catch (Throwable ignored) {}
