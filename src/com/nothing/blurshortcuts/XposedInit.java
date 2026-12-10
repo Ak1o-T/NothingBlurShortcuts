@@ -14,6 +14,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
@@ -27,6 +29,7 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.widget.ImageView;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
@@ -4313,38 +4316,8 @@ public class XposedInit implements IXposedHookLoadPackage {
             return;
         }
 
-        // 1. Discover FrostedBackdropProvider, FrostedBackdropDrawable & LucentColorUtils in com.nothing.launcher
-        try {
-            providerClass = cl.loadClass("com.nothing.cardhost.frosted.FrostedBackdropProvider");
-            XposedBridge.hookAllConstructors(providerClass, new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                    backdropProvider = param.thisObject;
-                }
-            });
-            try {
-                Object companion = XposedHelpers.getStaticObjectField(providerClass, "Companion");
-                backdropProvider = XposedHelpers.callMethod(companion, "getInstance");
-            } catch (Throwable ignored) {}
-
-            drawableClass = cl.loadClass("com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable");
-            for (Method m : drawableClass.getDeclaredMethods()) {
-                String name = m.getName();
-                if (name.equals("setClipRadius")) setClipRadiusMethod = m;
-                else if (name.equals("updateOffset")) updateOffsetMethod = m;
-                else if (name.equals("setAnimateEntrance")) setAnimateEntranceMethod = m;
-                else if (name.equals("completeTransitionNow")) completeTransitionNowMethod = m;
-                else if (name.equals("onThemeChanged")) onThemeChangedMethod = m;
-            }
-            if (setClipRadiusMethod != null) setClipRadiusMethod.setAccessible(true);
-            if (updateOffsetMethod != null) updateOffsetMethod.setAccessible(true);
-            if (setAnimateEntranceMethod != null) setAnimateEntranceMethod.setAccessible(true);
-            if (completeTransitionNowMethod != null) completeTransitionNowMethod.setAccessible(true);
-            if (onThemeChangedMethod != null) onThemeChangedMethod.setAccessible(true);
-        } catch (Throwable t) {
-            Log.e(TAG, "Launcher Frosted classes check: " + t.getMessage());
-        }
-
+        // 1. Initialize BackgroundBlurDrawable & LucentColorUtils reflection in com.nothing.launcher
+        ensureBlurReflection(cl);
         try {
             Class<?> lucentCls = cl.loadClass("com.nothing.commBase.lucent.LucentColorUtils");
             sLucentColorUtilsInstance = XposedHelpers.getStaticObjectField(lucentCls, "INSTANCE");
@@ -4508,6 +4481,98 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
     }
 
+    private static View resolveTaskViewForMenu(View menuView) {
+        if (menuView == null) return null;
+        try {
+            Object tv = XposedHelpers.getObjectField(menuView, "mTaskView");
+            if (tv instanceof View) return (View) tv;
+        } catch (Throwable ignored) {}
+        try {
+            Object tc = XposedHelpers.getObjectField(menuView, "mTaskContainer");
+            if (tc != null) {
+                Object tv = XposedHelpers.callMethod(tc, "getTaskView");
+                if (tv instanceof View) return (View) tv;
+            }
+        } catch (Throwable ignored) {}
+        // Generic field scan on TaskMenuView and its superclasses
+        try {
+            Class<?> c = menuView.getClass();
+            while (c != null && c != Object.class && c != View.class && c != ViewGroup.class) {
+                for (Field f : c.getDeclaredFields()) {
+                    try {
+                        f.setAccessible(true);
+                        Object val = f.get(menuView);
+                        if (val instanceof View && val.getClass().getName().contains("TaskView")) {
+                            return (View) val;
+                        }
+                        if (val != null && val.getClass().getName().contains("TaskContainer")) {
+                            Object tv = XposedHelpers.callMethod(val, "getTaskView");
+                            if (tv instanceof View) return (View) tv;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                c = c.getSuperclass();
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static View findOverlappingTaskView(View host) {
+        if (host == null) return null;
+        View root = host.getRootView();
+        if (!(root instanceof ViewGroup)) return null;
+        int[] hostLoc = new int[2];
+        host.getLocationInWindow(hostLoc);
+        int hL = hostLoc[0];
+        int hT = hostLoc[1];
+        int hR = hL + host.getWidth();
+        int hB = hT + host.getHeight();
+        if (hR <= hL || hB <= hT) return null;
+        View[] best = new View[1];
+        long[] bestArea = new long[1];
+        int[] tmpLoc = new int[2];
+        findOverlappingTaskViewRec((ViewGroup) root, hL, hT, hR, hB, tmpLoc, best, bestArea);
+        return best[0];
+    }
+
+    private static void findOverlappingTaskViewRec(ViewGroup vg, int hL, int hT, int hR, int hB,
+                                                   int[] tmpLoc, View[] best, long[] bestArea) {
+        int n = vg.getChildCount();
+        for (int i = 0; i < n; i++) {
+            View child = vg.getChildAt(i);
+            if (child == null || child.getVisibility() != View.VISIBLE) continue;
+            if (child.getClass().getName().contains("TaskView")) {
+                child.getLocationInWindow(tmpLoc);
+                int cL = tmpLoc[0];
+                int cT = tmpLoc[1];
+                int cR = cL + Math.round(child.getWidth() * child.getScaleX());
+                int cB = cT + Math.round(child.getHeight() * child.getScaleY());
+                int oW = Math.min(hR, cR) - Math.max(hL, cL);
+                int oH = Math.min(hB, cB) - Math.max(hT, cT);
+                if (oW > 0 && oH > 0) {
+                    long area = (long) oW * (long) oH;
+                    if (area > bestArea[0]) {
+                        bestArea[0] = area;
+                        best[0] = child;
+                    }
+                }
+            } else if (child instanceof ViewGroup) {
+                findOverlappingTaskViewRec((ViewGroup) child, hL, hT, hR, hB, tmpLoc, best, bestArea);
+            }
+        }
+    }
+
+    private static View findAncestorTaskView(View v) {
+        ViewParent p = (v != null) ? v.getParent() : null;
+        while (p instanceof View) {
+            if (p.getClass().getName().contains("TaskView")) {
+                return (View) p;
+            }
+            p = p.getParent();
+        }
+        return null;
+    }
+
     private static void styleTaskMenuView(View menuView) {
         if (menuView == null) return;
         Context ctx = menuView.getContext();
@@ -4529,6 +4594,13 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         View targetContainer = (optionLayout != null) ? optionLayout : menuView;
         attachRecentsFrosted(targetContainer, false, cardRadius);
+        Drawable bgCheck = targetContainer.getBackground();
+        if (bgCheck instanceof RecentsFrostedDrawable) {
+            View tv = resolveTaskViewForMenu(menuView);
+            if (tv != null) {
+                ((RecentsFrostedDrawable) bgCheck).setTaskView(tv);
+            }
+        }
 
         // If optionLayout is a child of menuView, clear solid background on outer menuView so there's no double plate
         if (optionLayout != null && menuView != optionLayout && menuView.getBackground() != null
@@ -4563,6 +4635,23 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
     }
 
+    private static Drawable stripOpaqueRippleContent(android.graphics.drawable.RippleDrawable rd) {
+        if (rd == null) return null;
+        try {
+            android.graphics.drawable.RippleDrawable mutated = (android.graphics.drawable.RippleDrawable) rd.mutate();
+            int layers = mutated.getNumberOfLayers();
+            for (int li = 0; li < layers; li++) {
+                if (mutated.getId(li) != android.R.id.mask) {
+                    Drawable layer = mutated.getDrawable(li);
+                    if (layer != null) layer.setAlpha(0);
+                }
+            }
+            return mutated;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static RecentsFrostedDrawable getOrCreateRecentsFrosted(View v, boolean isPill, float fixedRadiusPx, Drawable origBg) {
         Object existing = v.getTag(TAG_KEY_RECENTS_FROSTED);
         if (existing instanceof RecentsFrostedDrawable) {
@@ -4572,13 +4661,13 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
         Drawable ripple = null;
         if (origBg instanceof android.graphics.drawable.RippleDrawable) {
-            ripple = origBg;
+            ripple = stripOpaqueRippleContent((android.graphics.drawable.RippleDrawable) origBg);
         } else if (origBg instanceof LayerDrawable) {
             LayerDrawable ld = (LayerDrawable) origBg;
             for (int i = 0; i < ld.getNumberOfLayers(); i++) {
                 Drawable l = ld.getDrawable(i);
                 if (l instanceof android.graphics.drawable.RippleDrawable) {
-                    ripple = l;
+                    ripple = stripOpaqueRippleContent((android.graphics.drawable.RippleDrawable) l);
                     break;
                 }
             }
@@ -4635,21 +4724,35 @@ public class XposedInit implements IXposedHookLoadPackage {
     }
 
     /**
-     * Authentic Nothing OS Frosted Glass drawable for Recents pills & dropdown menu.
+     * Hybrid Live Frosted Glass drawable for Recents pills & dropdown menu (1:1 HUN visual style):
+     * - Over background app snapshots (TaskThumbnailView): GPU RenderNode + RenderEffect.createBlurEffect
+     *   blurs the ACTUAL app preview directly beneath the pill/menu!
+     * - Over LiveTileView (active playing app/video) or ClearAllButton (wallpaper):
+     *   Hardware SurfaceFlinger BackgroundBlurDrawable blurs the live window/wallpaper behind Launcher!
+     * - Overlaid with authentic Nothing OS Lucent tint + AGSL micro-grain + directional specular gradient border.
      * Extends GradientDrawable so any Launcher/Quickstep cast to GradientDrawable stays 100% crash-safe.
      */
     private static class RecentsFrostedDrawable extends GradientDrawable {
         private final WeakReference<View> mHostRef;
+        private WeakReference<View> mTaskViewRef;
         private boolean mIsPill;
         private float mFixedRadiusPx;
         private final Drawable mRipple;
-        private Drawable mFrosted;
-        private int mLastUiMode = -1;
-        private final int[] mLoc = new int[2];
+        private Drawable mBlurDrawable;
+        private RenderNode mBlurNode;
+        private int mLastRecW = -1, mLastRecH = -1;
+        private float mLastBlurPx = -1f;
+        private final android.graphics.Matrix mTmpMatrix = new android.graphics.Matrix();
         private final RectF mRectF = new RectF();
         private final Path mPath = new Path();
+        private final Paint mTintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mGlassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint mBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mFallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private LinearGradient mBorderGrad = null;
+        private int mGradW = -1, mGradH = -1;
+        private boolean mGradDark = false;
+        private int mIdSnapshot = -1;
+        private int mIdLiveTile = -1;
 
         RecentsFrostedDrawable(View host, boolean isPill, float fixedRadiusPx, Drawable ripple) {
             super();
@@ -4657,8 +4760,9 @@ public class XposedInit implements IXposedHookLoadPackage {
             mIsPill = isPill;
             mFixedRadiusPx = fixedRadiusPx;
             mRipple = ripple;
+            mTintPaint.setStyle(Paint.Style.FILL);
+            mGlassPaint.setStyle(Paint.Style.FILL);
             mBorderPaint.setStyle(Paint.Style.STROKE);
-            mFallbackPaint.setStyle(Paint.Style.FILL);
         }
 
         void setShapeConfig(boolean isPill, float fixedRadiusPx) {
@@ -4666,9 +4770,55 @@ public class XposedInit implements IXposedHookLoadPackage {
             mFixedRadiusPx = fixedRadiusPx;
         }
 
+        void setTaskView(View taskView) {
+            if (taskView != null) {
+                mTaskViewRef = new WeakReference<>(taskView);
+            }
+        }
+
         @Override
         public Drawable mutate() {
             return this;
+        }
+
+        private View findVisibleSnapshotView(View host, Context ctx) {
+            View tv = (mTaskViewRef != null) ? mTaskViewRef.get() : null;
+            if (tv == null || !tv.isAttachedToWindow()) {
+                tv = findAncestorTaskView(host);
+                if (tv == null && !mIsPill) {
+                    tv = findOverlappingTaskView(host);
+                }
+                if (tv != null) mTaskViewRef = new WeakReference<>(tv);
+            }
+            if (tv == null) return null;
+            if (mIdSnapshot <= 0) {
+                mIdSnapshot = ctx.getResources().getIdentifier("snapshot", "id", ctx.getPackageName());
+            }
+            if (mIdLiveTile <= 0) {
+                mIdLiveTile = ctx.getResources().getIdentifier("task_thumbnail_live_tile", "id", ctx.getPackageName());
+            }
+            if (mIdLiveTile > 0) {
+                View liveTile = tv.findViewById(mIdLiveTile);
+                if (liveTile != null && liveTile.getVisibility() == View.VISIBLE) {
+                    // Active live app window (punch-hole): fall back to SurfaceFlinger BackgroundBlurDrawable
+                    return null;
+                }
+            }
+            if (mIdSnapshot <= 0) return null;
+            View snapshot = tv.findViewById(mIdSnapshot);
+            if (snapshot != null
+                    && snapshot.getVisibility() == View.VISIBLE
+                    && snapshot.getWidth() > 0 && snapshot.getHeight() > 0) {
+                return snapshot;
+            }
+            return null;
+        }
+
+        private void hideWindowBlur() {
+            if (mBlurDrawable != null) {
+                mBlurDrawable.setAlpha(0);
+                mBlurDrawable.setVisible(false, false);
+            }
         }
 
         @Override
@@ -4678,86 +4828,154 @@ public class XposedInit implements IXposedHookLoadPackage {
             Rect b = getBounds();
             int w = b.width();
             int h = b.height();
-            if (w <= 0 || h <= 0) return;
+            if (w <= 0 || h <= 0) {
+                hideWindowBlur();
+                return;
+            }
+
+            int alpha255 = getAlpha();
+            float combinedAlpha = alpha255 / 255f;
+            if (alpha255 <= 0 || !host.isShown()) {
+                hideWindowBlur();
+                return;
+            }
 
             Context ctx = host.getContext();
             if (ctx == null) return;
             float density = ctx.getResources().getDisplayMetrics().density;
             int uiMode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
-
             float radius = mIsPill ? (Math.min(w, h) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, h) / 2.0f);
-
-            if (backdropProvider == null && providerClass != null) {
-                try {
-                    Object companion = XposedHelpers.getStaticObjectField(providerClass, "Companion");
-                    backdropProvider = XposedHelpers.callMethod(companion, "getInstance");
-                } catch (Throwable ignored) {}
-            }
-
-            if (mFrosted == null && backdropProvider != null && drawableClass != null) {
-                try {
-                    Drawable created = (Drawable) XposedHelpers.newInstance(drawableClass, ctx, backdropProvider);
-                    if (created != null) {
-                        created.setCallback(null);
-                        if (setAnimateEntranceMethod != null) {
-                            try { setAnimateEntranceMethod.invoke(created, false); } catch (Throwable ignored) {}
-                        }
-                        if (completeTransitionNowMethod != null) {
-                            try { completeTransitionNowMethod.invoke(created); } catch (Throwable ignored) {}
-                        }
-                        if (onThemeChangedMethod != null) {
-                            try { onThemeChangedMethod.invoke(created); } catch (Throwable ignored) {}
-                        }
-                        mFrosted = created;
-                        mLastUiMode = uiMode;
-                    }
-                } catch (Throwable ignored) {}
-            }
 
             mRectF.set(b.left, b.top, b.right, b.bottom);
             mPath.reset();
             mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
 
-            int alpha255 = getAlpha();
-            if (alpha255 <= 0) return;
-
             canvas.save();
             canvas.clipPath(mPath);
 
-            if (mFrosted != null) {
-                if (mLastUiMode != uiMode) {
-                    if (onThemeChangedMethod != null) {
-                        try { onThemeChangedMethod.invoke(mFrosted); } catch (Throwable ignored) {}
+            // 1. Live blur layer:
+            //    (A) GPU RenderNode + RenderEffect blur of actual app snapshot directly underneath (for background app cards)
+            //    (B) SurfaceFlinger BackgroundBlurDrawable (for LiveTileView active app & ClearAllButton over wallpaper)
+            View snapshotView = findVisibleSnapshotView(host, ctx);
+            boolean drewInWindowBlur = false;
+            if (snapshotView != null && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
+                try {
+                    hideWindowBlur();
+                    float blurPx = 22.0f * density;
+                    if (mBlurNode == null) {
+                        mBlurNode = new RenderNode("RecentsCardBlur");
                     }
-                    mLastUiMode = uiMode;
-                }
-                if (setClipRadiusMethod != null) {
-                    try { setClipRadiusMethod.invoke(mFrosted, radius); } catch (Throwable ignored) {}
-                }
-                host.getLocationOnScreen(mLoc);
-                if (updateOffsetMethod != null) {
-                    try { updateOffsetMethod.invoke(mFrosted, (float) (mLoc[0] + b.left), (float) (mLoc[1] + b.top)); } catch (Throwable ignored) {}
-                }
-                mFrosted.setBounds(b.left, b.top, b.right, b.bottom);
-                mFrosted.setAlpha(alpha255);
-                mFrosted.draw(canvas);
-            } else {
-                int fallbackColor = getFrostedBackdropColor(ctx, isDark);
-                int a = Math.round(Color.alpha(fallbackColor) * (alpha255 / 255f));
-                mFallbackPaint.setColor((fallbackColor & 0x00FFFFFF) | (a << 24));
-                canvas.drawPath(mPath, mFallbackPaint);
+                    if (mLastRecW != w || mLastRecH != h || mLastBlurPx != blurPx) {
+                        mBlurNode.setPosition(0, 0, w, h);
+                        mBlurNode.setRenderEffect(RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP));
+                        mLastRecW = w;
+                        mLastRecH = h;
+                        mLastBlurPx = blurPx;
+                    }
+                    mTmpMatrix.reset();
+                    snapshotView.transformMatrixToGlobal(mTmpMatrix);
+                    host.transformMatrixToLocal(mTmpMatrix);
+                    mTmpMatrix.postTranslate(-b.left, -b.top);
+
+                    Canvas rc = mBlurNode.beginRecording(w, h);
+                    rc.save();
+                    rc.drawColor(isDark ? 0xFF1A1A1A : 0xFFF2F2F2);
+                    rc.concat(mTmpMatrix);
+                    snapshotView.draw(rc);
+                    rc.restore();
+                    mBlurNode.endRecording();
+
+                    mBlurNode.setAlpha(combinedAlpha);
+                    canvas.save();
+                    canvas.translate(b.left, b.top);
+                    canvas.drawRenderNode(mBlurNode);
+                    canvas.restore();
+                    drewInWindowBlur = true;
+                } catch (Throwable ignored) {}
             }
 
-            // Crisp specular glass border matching Nothing OS aesthetic
-            int borderColor = isDark ? 0x30FFFFFF : 0x48FFFFFF;
-            int borderA = Math.round(Color.alpha(borderColor) * (alpha255 / 255f));
-            if (borderA > 0) {
-                mBorderPaint.setColor((borderColor & 0x00FFFFFF) | (borderA << 24));
-                mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.0f * density));
-                canvas.drawPath(mPath, mBorderPaint);
+            if (!drewInWindowBlur) {
+                // Live SurfaceFlinger BackgroundBlurDrawable (same engine as HUN!)
+                ensureBlurReflection(ctx.getClassLoader());
+                if (mBlurDrawable == null && sCreateBackgroundBlurDrawableMethod != null) {
+                    Object vri = null;
+                    if (sGetViewRootImplMethod != null) {
+                        try { vri = sGetViewRootImplMethod.invoke(host); } catch (Throwable ignored) {}
+                        if (vri == null && host.getRootView() != null) {
+                            try { vri = sGetViewRootImplMethod.invoke(host.getRootView()); } catch (Throwable ignored) {}
+                        }
+                    }
+                    if (vri != null) {
+                        try {
+                            Object created = sCreateBackgroundBlurDrawableMethod.invoke(vri);
+                            if (created instanceof Drawable) {
+                                mBlurDrawable = (Drawable) created;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+                if (mBlurDrawable != null) {
+                    int blurR = Math.round(26.0f * density);
+                    if (sSetBlurRadiusMethod != null) {
+                        try { sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR); } catch (Throwable ignored) {}
+                    }
+                    if (sSetCornerRadiusSingleMethod != null) {
+                        try { sSetCornerRadiusSingleMethod.invoke(mBlurDrawable, radius); } catch (Throwable ignored) {}
+                    }
+                    mBlurDrawable.setBounds(b.left, b.top, b.right, b.bottom);
+                    mBlurDrawable.setAlpha(alpha255);
+                    mBlurDrawable.setVisible(true, false);
+                    mBlurDrawable.draw(canvas);
+                }
             }
 
+            // 2. Authentic Nothing OS Lucent frosted tint (identical to HUN)
+            int frostedColor = getFrostedBackdropColor(ctx, isDark);
+            int tintA = Math.round(Color.alpha(frostedColor) * combinedAlpha);
+            if (tintA > 0) {
+                mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
+                canvas.drawPath(mPath, mTintPaint);
+            }
+
+            // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen (identical to HUN)
+            if (Build.VERSION.SDK_INT >= 33 && combinedAlpha > 0.01f && !sHunShaderInitFailed) {
+                try {
+                    if (sHunFrostedShader == null) {
+                        sHunFrostedShader = new RuntimeShader(HUN_FROSTED_AGSL);
+                    }
+                    if (mGlassPaint.getShader() != sHunFrostedShader) {
+                        mGlassPaint.setShader((Shader) sHunFrostedShader);
+                    }
+                    RuntimeShader shader = (RuntimeShader) sHunFrostedShader;
+                    shader.setFloatUniform("uOrigin", (float) b.left, (float) b.top);
+                    shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, h));
+                    shader.setFloatUniform("uAlpha", combinedAlpha);
+                    shader.setFloatUniform("uIsDark", isDark ? 1.0f : 0.0f);
+                    canvas.drawPath(mPath, mGlassPaint);
+                } catch (Throwable t) {
+                    sHunShaderInitFailed = true;
+                }
+            }
+
+            // 4. Directional specular glass border highlight (identical to HUN)
+            if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
+                int[] gradColors = isDark
+                        ? new int[]{0x64FFFFFF, 0x20FFFFFF, 0x36FFFFFF}
+                        : new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
+                mBorderGrad = new LinearGradient(
+                        b.left, b.top, b.right, b.bottom,
+                        gradColors, new float[]{0.0f, 0.48f, 1.0f}, Shader.TileMode.CLAMP);
+                mGradW = w;
+                mGradH = h;
+                mGradDark = isDark;
+                mBorderPaint.setShader(mBorderGrad);
+            }
+            mBorderPaint.setAlpha(alpha255);
+            mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * density));
+            canvas.drawPath(mPath, mBorderPaint);
+
+            // 5. Preserved RippleDrawable touch feedback
             if (mRipple != null) {
                 try {
                     mRipple.setBounds(b.left, b.top, b.right, b.bottom);
