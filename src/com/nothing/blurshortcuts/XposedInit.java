@@ -2,7 +2,10 @@ package com.nothing.blurshortcuts;
 
 import android.animation.ValueAnimator;
 import android.app.Application;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -314,9 +317,86 @@ public class XposedInit implements IXposedHookLoadPackage {
         sHunBorderPaint.setStyle(Paint.Style.STROKE);
     }
 
+    // Live user-configurable toggles (loaded from XSharedPreferences + updated live via BroadcastReceiver)
+    private static volatile boolean sPrefLockscreenShortcuts = true;
+    private static volatile boolean sPrefLockscreenNotifications = true;
+    private static volatile boolean sPrefHunBlur = true;
+    private static volatile boolean sPrefVolumeBlur = true;
+    private static volatile boolean sPrefRecentsPill = true;
+    private static volatile boolean sPrefRecentsMenu = true;
+    private static volatile boolean sPrefRecentsClearAll = true;
+    private static volatile boolean sPrefRecentsNoMenuDim = true;
+    private static volatile boolean sPrefsReceiverRegistered = false;
+    private static final Set<View> sRecentsStyledViews =
+            Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
+
+    private static void loadPrefsFromXSharedPreferences() {
+        try {
+            Class<?> xspCls = Class.forName("de.robv.android.xposed.XSharedPreferences");
+            Object xsp = xspCls.getConstructor(String.class, String.class)
+                    .newInstance(BlurPrefs.PACKAGE_NAME, BlurPrefs.PREFS_NAME);
+            try { XposedHelpers.callMethod(xsp, "makeWorldReadable"); } catch (Throwable ignored) {}
+            try { XposedHelpers.callMethod(xsp, "reload"); } catch (Throwable ignored) {}
+            sPrefLockscreenShortcuts = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LOCKSCREEN_SHORTCUTS, true);
+            sPrefLockscreenNotifications = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LOCKSCREEN_NOTIFICATIONS, true);
+            sPrefHunBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_HUN_BLUR, true);
+            sPrefVolumeBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_VOLUME_BLUR, true);
+            sPrefRecentsPill = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_PILL, true);
+            sPrefRecentsMenu = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_MENU, true);
+            sPrefRecentsClearAll = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_CLEAR_ALL, true);
+            sPrefRecentsNoMenuDim = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_NO_MENU_DIM, true);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void ensurePrefsReceiverRegistered(Context ctx) {
+        if (sPrefsReceiverRegistered || ctx == null) return;
+        Context appCtx = ctx.getApplicationContext();
+        if (appCtx == null) appCtx = ctx;
+        synchronized (XposedInit.class) {
+            if (sPrefsReceiverRegistered) return;
+            try {
+                BroadcastReceiver rx = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        if (intent == null || !BlurPrefs.ACTION_PREFS_CHANGED.equals(intent.getAction())) return;
+                        sPrefLockscreenShortcuts = intent.getBooleanExtra(BlurPrefs.KEY_LOCKSCREEN_SHORTCUTS, sPrefLockscreenShortcuts);
+                        sPrefLockscreenNotifications = intent.getBooleanExtra(BlurPrefs.KEY_LOCKSCREEN_NOTIFICATIONS, sPrefLockscreenNotifications);
+                        sPrefHunBlur = intent.getBooleanExtra(BlurPrefs.KEY_HUN_BLUR, sPrefHunBlur);
+                        sPrefVolumeBlur = intent.getBooleanExtra(BlurPrefs.KEY_VOLUME_BLUR, sPrefVolumeBlur);
+                        sPrefRecentsPill = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_PILL, sPrefRecentsPill);
+                        sPrefRecentsMenu = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_MENU, sPrefRecentsMenu);
+                        sPrefRecentsClearAll = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_CLEAR_ALL, sPrefRecentsClearAll);
+                        sPrefRecentsNoMenuDim = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_NO_MENU_DIM, sPrefRecentsNoMenuDim);
+                        // Trigger immediate visual refresh in whichever process received the broadcast
+                        try { invalidateNotificationStack(); } catch (Throwable ignored) {}
+                        try {
+                            synchronized (sRecentsStyledViews) {
+                                for (View v : sRecentsStyledViews) {
+                                    if (v != null && v.isAttachedToWindow()) {
+                                        v.invalidate();
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                };
+                IntentFilter filter = new IntentFilter(BlurPrefs.ACTION_PREFS_CHANGED);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    appCtx.registerReceiver(rx, filter, Context.RECEIVER_EXPORTED);
+                } else {
+                    appCtx.registerReceiver(rx, filter);
+                }
+                sPrefsReceiverRegistered = true;
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed registering prefs receiver: " + t.getMessage());
+            }
+        }
+    }
+
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         if ("com.nothing.launcher".equals(lpparam.packageName)) {
+            loadPrefsFromXSharedPreferences();
             Log.e(TAG, "NothingBlurShortcuts handleLoadPackage in com.nothing.launcher");
             try {
                 XposedBridge.hookAllMethods(Application.class, "onCreate", new XC_MethodHook() {
@@ -325,6 +405,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                         Application app = (Application) param.thisObject;
                         if (app != null && "com.nothing.launcher".equals(app.getPackageName())) {
                             sAppContext = app;
+                            ensurePrefsReceiverRegistered(app);
                             initLauncher(app.getClassLoader());
                         }
                     }
@@ -338,6 +419,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             return;
         }
 
+        loadPrefsFromXSharedPreferences();
         Log.e(TAG, "NothingBlurShortcuts handleLoadPackage in com.android.systemui");
 
         try {
@@ -347,6 +429,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                     Application app = (Application) param.thisObject;
                     if (app != null && "com.android.systemui".equals(app.getPackageName())) {
                         sAppContext = app;
+                        ensurePrefsReceiverRegistered(app);
                         Log.e(TAG, "Application.onCreate called! Initializing with app ClassLoader.");
                         initSystemUI(app.getClassLoader());
                     }
@@ -441,7 +524,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 XC_MethodHook stripBgHook = new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        if (Boolean.TRUE.equals(sInShortcutBg.get())) {
+                        if (sPrefLockscreenShortcuts && Boolean.TRUE.equals(sInShortcutBg.get())) {
                             param.setResult(param.args[0]);
                         }
                     }
@@ -468,12 +551,16 @@ public class XposedInit implements IXposedHookLoadPackage {
                         XposedBridge.hookMethod(m, new XC_MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                sInShortcutBg.set(Boolean.TRUE);
+                                if (sPrefLockscreenShortcuts) {
+                                    sInShortcutBg.set(Boolean.TRUE);
+                                }
                             }
                             @Override
                             protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                                 sInShortcutBg.remove();
-                                param.setResult(param.args[0]);
+                                if (sPrefLockscreenShortcuts) {
+                                    param.setResult(param.args[0]);
+                                }
                             }
                         });
                     } catch (Throwable t) {
@@ -507,6 +594,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                         XposedBridge.hookMethod(m, new XC_MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                                if (!sPrefLockscreenShortcuts) return;
                                 try {
                                     Object drawScope = param.args[5];
                                     Object viewModel = param.args[3];
@@ -1932,18 +2020,27 @@ public class XposedInit implements IXposedHookLoadPackage {
 
                     Context ctx = bgView.getContext();
                     if (ctx == null) return;
+                    ensurePrefsReceiverRegistered(ctx);
 
                     String bgCls = bgView.getClass().getName();
                     boolean isShelf = bgCls.contains("Shelf")
                             || (row != null && row.getClass().getName().contains("Shelf"))
                             || (shelfCls != null && row != null && shelfCls.isAssignableFrom(row.getClass()));
 
+                    boolean fastIsHun = !isShelf && isRowHun(row);
+                    if ((fastIsHun && !sPrefHunBlur) || (!fastIsHun && !sPrefLockscreenNotifications)) {
+                        if (Boolean.TRUE.equals(bgView.getTag(TAG_KEY_BLUR_ACTIVE))) {
+                            cleanupBlur(bgView);
+                        }
+                        return;
+                    }
+
                     // Fast-path for BOTH Shade modes (Home/App -> Shade [0] AND Lockscreen -> Shade [2]):
                     // Notifications in the notification shade must be 100% native stock system cards (zero blur,
                     // zero clipPath, zero view-tree walks) at full 120Hz!
                     int fastState = (sStatusBarStateController != null) ? getCurrentStatusBarState() : sStatusBarState;
                     if ((fastState == 0 && sStatusBarState == 0) || (fastState == 2 && sStatusBarState == 2)) {
-                        if (isShelf || !isRowHun(row)) {
+                        if (isShelf || !fastIsHun) {
                             if (Boolean.TRUE.equals(bgView.getTag(TAG_KEY_BLUR_ACTIVE))) {
                                 cleanupBlur(bgView);
                             }
@@ -2818,6 +2915,8 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (root == null) return;
         Context ctx = root.getContext();
         if (ctx == null || ctx.getResources() == null) return;
+        ensurePrefsReceiverRegistered(ctx);
+        if (!sPrefVolumeBlur) return;
 
         int uiMode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
@@ -4334,12 +4433,12 @@ public class XposedInit implements IXposedHookLoadPackage {
                     if (param.thisObject instanceof View) {
                         final View v = (View) param.thisObject;
                         v.setBackgroundTintList(null);
-                        attachRecentsFrosted(v, true, 0f);
+                        attachRecentsFrosted(v, true, 0f, RecentsFrostedDrawable.KIND_CLEAR_ALL);
                         v.post(new Runnable() {
                             @Override
                             public void run() {
                                 v.setBackgroundTintList(null);
-                                attachRecentsFrosted(v, true, 0f);
+                                attachRecentsFrosted(v, true, 0f, RecentsFrostedDrawable.KIND_CLEAR_ALL);
                             }
                         });
                     }
@@ -4360,7 +4459,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                     View v = (View) param.thisObject;
                                     if (!(v.getBackground() instanceof RecentsFrostedDrawable)) {
                                         v.setBackgroundTintList(null);
-                                        attachRecentsFrosted(v, true, 0f);
+                                        attachRecentsFrosted(v, true, 0f, RecentsFrostedDrawable.KIND_CLEAR_ALL);
                                     }
                                 }
                             }
@@ -4383,7 +4482,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                     View ca = rv.findViewById(cid);
                                     if (ca != null) {
                                         ca.setBackgroundTintList(null);
-                                        attachRecentsFrosted(ca, true, 0f);
+                                        attachRecentsFrosted(ca, true, 0f, RecentsFrostedDrawable.KIND_CLEAR_ALL);
                                     }
                                 }
                             }
@@ -4402,7 +4501,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                             View v = (View) param.thisObject;
                             v.setBackgroundTintList(null);
                             Drawable orig = (param.args[0] instanceof Drawable) ? (Drawable) param.args[0] : null;
-                            param.args[0] = getOrCreateRecentsFrosted(v, true, 0f, orig);
+                            param.args[0] = getOrCreateRecentsFrosted(v, true, 0f, orig, RecentsFrostedDrawable.KIND_CLEAR_ALL);
                         }
                     }
                 });
@@ -4420,20 +4519,22 @@ public class XposedInit implements IXposedHookLoadPackage {
                 protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                     if (param.thisObject instanceof View) {
                         View chip = (View) param.thisObject;
-                        attachRecentsFrosted(chip, true, 0f);
+                        attachRecentsFrosted(chip, true, 0f, RecentsFrostedDrawable.KIND_PILL);
                         // Remove solid opaque circle behind the expand chevron arrow so it blends seamlessly with frosted glass
-                        try {
-                            Context ctx = chip.getContext();
-                            if (ctx != null) {
-                                int arrowId = ctx.getResources().getIdentifier("icon_arrow", "id", ctx.getPackageName());
-                                if (arrowId != 0) {
-                                    View arrow = chip.findViewById(arrowId);
-                                    if (arrow != null && arrow.getBackground() != null) {
-                                        arrow.setBackground(null);
+                        if (sPrefRecentsPill) {
+                            try {
+                                Context ctx = chip.getContext();
+                                if (ctx != null) {
+                                    int arrowId = ctx.getResources().getIdentifier("icon_arrow", "id", ctx.getPackageName());
+                                    if (arrowId != 0) {
+                                        View arrow = chip.findViewById(arrowId);
+                                        if (arrow != null && arrow.getBackground() != null) {
+                                            arrow.setBackground(null);
+                                        }
                                     }
                                 }
-                            }
-                        } catch (Throwable ignored) {}
+                            } catch (Throwable ignored) {}
+                        }
                     }
                 }
             };
@@ -4445,7 +4546,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                     if (param.args.length > 0 && !(param.args[0] instanceof RecentsFrostedDrawable) && param.thisObject instanceof View) {
                         View v = (View) param.thisObject;
-                        RecentsFrostedDrawable rfd = getOrCreateRecentsFrosted(v, true, 0f, param.args[0] instanceof Drawable ? (Drawable) param.args[0] : null);
+                        RecentsFrostedDrawable rfd = getOrCreateRecentsFrosted(v, true, 0f, param.args[0] instanceof Drawable ? (Drawable) param.args[0] : null, RecentsFrostedDrawable.KIND_PILL);
                         param.args[0] = rfd;
                     }
                 }
@@ -4512,7 +4613,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             XposedBridge.hookAllMethods(thumbCls, "updateMenuOpenProgress", new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                    if (param.args.length > 0 && param.args[0] instanceof Float) {
+                    if (sPrefRecentsNoMenuDim && param.args.length > 0 && param.args[0] instanceof Float) {
                         param.args[0] = 0.0f;
                     }
                 }
@@ -4540,7 +4641,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     }
 
     private static void clearTaskCardDimForMenu(View menuView) {
-        if (menuView == null) return;
+        if (!sPrefRecentsNoMenuDim || menuView == null) return;
         View tv = resolveTaskViewForMenu(menuView);
         if (tv == null) tv = findOverlappingTaskView(menuView);
         if (tv != null) {
@@ -4663,7 +4764,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
 
         View targetContainer = (optionLayout != null) ? optionLayout : menuView;
-        attachRecentsFrosted(targetContainer, false, cardRadius);
+        attachRecentsFrosted(targetContainer, false, cardRadius, RecentsFrostedDrawable.KIND_MENU);
         Drawable bgCheck = targetContainer.getBackground();
         if (bgCheck instanceof RecentsFrostedDrawable) {
             View tv = resolveTaskViewForMenu(menuView);
@@ -4722,12 +4823,25 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
     }
 
-    private static RecentsFrostedDrawable getOrCreateRecentsFrosted(View v, boolean isPill, float fixedRadiusPx, Drawable origBg) {
+    private static RecentsFrostedDrawable getOrCreateRecentsFrosted(View v, boolean isPill, float fixedRadiusPx, Drawable origBg, int kind) {
+        if (v != null && v.getContext() != null) {
+            ensurePrefsReceiverRegistered(v.getContext());
+        }
         Object existing = v.getTag(TAG_KEY_RECENTS_FROSTED);
         if (existing instanceof RecentsFrostedDrawable) {
             RecentsFrostedDrawable rfd = (RecentsFrostedDrawable) existing;
-            rfd.setShapeConfig(isPill, fixedRadiusPx);
+            rfd.setShapeConfig(isPill, fixedRadiusPx, kind);
+            synchronized (sRecentsStyledViews) { sRecentsStyledViews.add(v); }
             return rfd;
+        }
+        Drawable stockCopy = null;
+        if (origBg != null) {
+            try {
+                Drawable.ConstantState cs = origBg.getConstantState();
+                stockCopy = (cs != null) ? cs.newDrawable(v.getResources()) : origBg;
+            } catch (Throwable ignored) {
+                stockCopy = origBg;
+            }
         }
         Drawable ripple = null;
         if (origBg instanceof android.graphics.drawable.RippleDrawable) {
@@ -4742,21 +4856,23 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
             }
         }
-        RecentsFrostedDrawable rfd = new RecentsFrostedDrawable(v, isPill, fixedRadiusPx, ripple);
+        RecentsFrostedDrawable rfd = new RecentsFrostedDrawable(v, isPill, fixedRadiusPx, ripple, stockCopy, kind);
         v.setTag(TAG_KEY_RECENTS_FROSTED, rfd);
+        synchronized (sRecentsStyledViews) { sRecentsStyledViews.add(v); }
         ensureRecentsPreDraw(v);
         return rfd;
     }
 
-    private static void attachRecentsFrosted(View v, boolean isPill, float fixedRadiusPx) {
+    private static void attachRecentsFrosted(View v, boolean isPill, float fixedRadiusPx, int kind) {
         if (v == null) return;
         Drawable cur = v.getBackground();
         if (cur instanceof RecentsFrostedDrawable) {
-            ((RecentsFrostedDrawable) cur).setShapeConfig(isPill, fixedRadiusPx);
+            ((RecentsFrostedDrawable) cur).setShapeConfig(isPill, fixedRadiusPx, kind);
+            synchronized (sRecentsStyledViews) { sRecentsStyledViews.add(v); }
             ensureRecentsPreDraw(v);
             return;
         }
-        RecentsFrostedDrawable rfd = getOrCreateRecentsFrosted(v, isPill, fixedRadiusPx, cur);
+        RecentsFrostedDrawable rfd = getOrCreateRecentsFrosted(v, isPill, fixedRadiusPx, cur, kind);
         v.setBackground(rfd);
         v.invalidate();
     }
@@ -4803,11 +4919,17 @@ public class XposedInit implements IXposedHookLoadPackage {
      * Extends GradientDrawable so any Launcher/Quickstep cast to GradientDrawable stays 100% crash-safe.
      */
     private static class RecentsFrostedDrawable extends GradientDrawable {
+        static final int KIND_PILL = 1;
+        static final int KIND_MENU = 2;
+        static final int KIND_CLEAR_ALL = 3;
+
         private final WeakReference<View> mHostRef;
         private WeakReference<View> mTaskViewRef;
         private boolean mIsPill;
         private float mFixedRadiusPx;
+        private int mKind;
         private final Drawable mRipple;
+        private final Drawable mStockBg;
         private Drawable mBlurDrawable;
         private RenderNode mBlurNode;
         private int mLastRecW = -1, mLastRecH = -1;
@@ -4824,20 +4946,30 @@ public class XposedInit implements IXposedHookLoadPackage {
         private int mIdSnapshot = -1;
         private int mIdLiveTile = -1;
 
-        RecentsFrostedDrawable(View host, boolean isPill, float fixedRadiusPx, Drawable ripple) {
+        RecentsFrostedDrawable(View host, boolean isPill, float fixedRadiusPx, Drawable ripple, Drawable stockBg, int kind) {
             super();
             mHostRef = new WeakReference<>(host);
             mIsPill = isPill;
             mFixedRadiusPx = fixedRadiusPx;
             mRipple = ripple;
+            mStockBg = stockBg;
+            mKind = kind;
             mTintPaint.setStyle(Paint.Style.FILL);
             mGlassPaint.setStyle(Paint.Style.FILL);
             mBorderPaint.setStyle(Paint.Style.STROKE);
         }
 
-        void setShapeConfig(boolean isPill, float fixedRadiusPx) {
+        void setShapeConfig(boolean isPill, float fixedRadiusPx, int kind) {
             mIsPill = isPill;
             mFixedRadiusPx = fixedRadiusPx;
+            mKind = kind;
+        }
+
+        private boolean isBlurEnabled() {
+            if (mKind == KIND_PILL) return sPrefRecentsPill;
+            if (mKind == KIND_MENU) return sPrefRecentsMenu;
+            if (mKind == KIND_CLEAR_ALL) return sPrefRecentsClearAll;
+            return true;
         }
 
         void setTaskView(View taskView) {
@@ -4917,6 +5049,24 @@ public class XposedInit implements IXposedHookLoadPackage {
             boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
             float radius = mIsPill ? (Math.min(w, h) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, h) / 2.0f);
 
+            // Live toggle OFF: hide blur and render original stock background immediately
+            if (!isBlurEnabled()) {
+                hideWindowBlur();
+                if (mStockBg != null) {
+                    mStockBg.setBounds(b.left, b.top, b.right, b.bottom);
+                    mStockBg.setAlpha(alpha255);
+                    mStockBg.draw(canvas);
+                } else {
+                    mRectF.set(b.left, b.top, b.right, b.bottom);
+                    mPath.reset();
+                    mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
+                    int stockSolid = isDark ? 0xFF2B2B2E : 0xFFF5F5F7;
+                    mTintPaint.setColor((stockSolid & 0x00FFFFFF) | (alpha255 << 24));
+                    canvas.drawPath(mPath, mTintPaint);
+                }
+                return;
+            }
+
             mRectF.set(b.left, b.top, b.right, b.bottom);
             mPath.reset();
             mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
@@ -4931,7 +5081,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             boolean drewInWindowBlur = false;
             if (snapshotView != null && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
                 try {
-                    if (!mIsPill) {
+                    if (!mIsPill && sPrefRecentsNoMenuDim) {
                         clearScrimInView(snapshotView);
                     }
                     hideWindowBlur();
