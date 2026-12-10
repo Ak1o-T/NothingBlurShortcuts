@@ -127,8 +127,10 @@ public class SettingsActivity extends Activity {
         mLang = AppStrings.resolveLang(mPrefs.getString(BlurPrefs.KEY_APP_LANGUAGE, BlurPrefs.LANG_SYSTEM));
         mPal = computePalette();
         mSwitches.clear();
-        setContentView(buildRootView());
+        View root = buildRootView();
+        setContentView(root);
         setupWindowColors();
+        root.requestApplyInsets();
     }
 
     private int dp(float v) {
@@ -325,18 +327,21 @@ public class SettingsActivity extends Activity {
         outer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                int top;
-                int bottom;
+                int left, top, right, bottom;
                 if (Build.VERSION.SDK_INT >= 30) {
                     android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                    left = sys.left;
                     top = sys.top;
+                    right = sys.right;
                     bottom = sys.bottom;
                 } else {
+                    left = insets.getSystemWindowInsetLeft();
                     top = insets.getSystemWindowInsetTop();
+                    right = insets.getSystemWindowInsetRight();
                     bottom = insets.getSystemWindowInsetBottom();
                 }
-                tabContainer.setPadding(0, top, 0, 0);
-                bottomNav.setPadding(0, 0, 0, bottom);
+                tabContainer.setPadding(left, top, right, 0);
+                bottomNav.setPadding(left, 0, right, bottom);
                 return insets;
             }
         });
