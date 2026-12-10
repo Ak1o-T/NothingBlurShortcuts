@@ -4671,7 +4671,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         if (param.thisObject instanceof View) {
-                            clearTaskCardDimForMenu((View) param.thisObject);
+                            View mv = (View) param.thisObject;
+                            styleTaskMenuView(mv);
+                            clearTaskCardDimForMenu(mv);
+                            syncTaskMenuRevealAnimator(mv);
                         }
                     }
                 }); } catch (Throwable ignored) {}
@@ -4702,11 +4705,23 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 c.node.discardDisplayList();
                             }
                         }
+                        // Immediately invalidate sibling IconAppChipView so top pill gets blur on Frame 0 when snapshot arrives
+                        View tv = findAncestorTaskView(sv);
+                        if (tv != null && sv.getContext() != null) {
+                            try {
+                                int iconId = sv.getContext().getResources().getIdentifier("icon", "id", sv.getContext().getPackageName());
+                                if (iconId != 0) {
+                                    View chip = tv.findViewById(iconId);
+                                    if (chip != null) chip.invalidate();
+                                }
+                            } catch (Throwable ignored) {}
+                        }
                     }
                 }
             };
             try { XposedBridge.hookAllMethods(thumbCls, "onRecycle", invalidateSnapCache); } catch (Throwable ignored) {}
             try { XposedBridge.hookAllMethods(thumbCls, "setState", invalidateSnapCache); } catch (Throwable ignored) {}
+            try { XposedBridge.hookAllMethods(thumbCls, "drawSnapshot", invalidateSnapCache); } catch (Throwable ignored) {}
             Log.e(TAG, "Hooked TaskThumbnailView.updateMenuOpenProgress & snapshot cache invalidation!");
         } catch (Throwable ignored) {}
     }
@@ -4743,6 +4758,18 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     private static View resolveTaskViewForMenu(View menuView) {
         if (menuView == null) return null;
+        // Direct Kotlin getter in Android 15–17 TaskMenuView
+        try {
+            Object tv = XposedHelpers.callMethod(menuView, "getTaskView");
+            if (tv instanceof View) return (View) tv;
+        } catch (Throwable ignored) {}
+        try {
+            Object tc = XposedHelpers.callMethod(menuView, "getTaskContainer");
+            if (tc != null) {
+                Object tv = XposedHelpers.callMethod(tc, "getTaskView");
+                if (tv instanceof View) return (View) tv;
+            }
+        } catch (Throwable ignored) {}
         try {
             Object tv = XposedHelpers.getObjectField(menuView, "mTaskView");
             if (tv instanceof View) return (View) tv;
@@ -4752,26 +4779,6 @@ public class XposedInit implements IXposedHookLoadPackage {
             if (tc != null) {
                 Object tv = XposedHelpers.callMethod(tc, "getTaskView");
                 if (tv instanceof View) return (View) tv;
-            }
-        } catch (Throwable ignored) {}
-        // Generic field scan on TaskMenuView and its superclasses
-        try {
-            Class<?> c = menuView.getClass();
-            while (c != null && c != Object.class && c != View.class && c != ViewGroup.class) {
-                for (Field f : c.getDeclaredFields()) {
-                    try {
-                        f.setAccessible(true);
-                        Object val = f.get(menuView);
-                        if (val instanceof View && val.getClass().getName().contains("TaskView")) {
-                            return (View) val;
-                        }
-                        if (val != null && val.getClass().getName().contains("TaskContainer")) {
-                            Object tv = XposedHelpers.callMethod(val, "getTaskView");
-                            if (tv instanceof View) return (View) tv;
-                        }
-                    } catch (Throwable ignored) {}
-                }
-                c = c.getSuperclass();
             }
         } catch (Throwable ignored) {}
         return null;
@@ -4844,9 +4851,15 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         View optionLayout = null;
         try {
-            Object ol = XposedHelpers.getObjectField(menuView, "mOptionLayout");
+            Object ol = XposedHelpers.callMethod(menuView, "getOptionLayout");
             if (ol instanceof View) optionLayout = (View) ol;
         } catch (Throwable ignored) {}
+        if (optionLayout == null) {
+            try {
+                Object ol = XposedHelpers.getObjectField(menuView, "mOptionLayout");
+                if (ol instanceof View) optionLayout = (View) ol;
+            } catch (Throwable ignored) {}
+        }
         if (optionLayout == null) {
             try {
                 int id = ctx.getResources().getIdentifier("menu_option_layout", "id", ctx.getPackageName());
@@ -5037,6 +5050,59 @@ public class XposedInit implements IXposedHookLoadPackage {
         });
     }
 
+    private static final float SNAPSHOT_BLUR_DOWNSCALE = 0.25f;
+    private static final float SNAPSHOT_BLUR_UPSCALE = 4.0f;
+    private static final int[] sRecentsBorderColorsDark = new int[]{0x64FFFFFF, 0x20FFFFFF, 0x36FFFFFF};
+    private static final int[] sRecentsBorderColorsLight = new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
+    private static final float[] sRecentsBorderStops = new float[]{0.0f, 0.48f, 1.0f};
+
+    private static void syncTaskMenuRevealAnimator(final View menuView) {
+        if (menuView == null) return;
+        try {
+            View optionLayout = null;
+            try {
+                Object ol = XposedHelpers.callMethod(menuView, "getOptionLayout");
+                if (ol instanceof View) optionLayout = (View) ol;
+            } catch (Throwable ignored) {}
+            final View target = (optionLayout != null) ? optionLayout : menuView;
+            Drawable bg = target.getBackground();
+            if (!(bg instanceof RecentsFrostedDrawable)) return;
+            final RecentsFrostedDrawable rfd = (RecentsFrostedDrawable) bg;
+
+            Object animObj = null;
+            try { animObj = XposedHelpers.getObjectField(menuView, "revealAnimator"); } catch (Throwable ignored) {}
+            if (animObj instanceof ValueAnimator) {
+                ValueAnimator va = (ValueAnimator) animObj;
+                final android.graphics.Outline tmpOutline = new android.graphics.Outline();
+                final Rect tmpRect = new Rect();
+                va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        try {
+                            android.view.ViewOutlineProvider vop = menuView.getOutlineProvider();
+                            if (vop != null && Build.VERSION.SDK_INT >= 24) {
+                                tmpOutline.setEmpty();
+                                vop.getOutline(menuView, tmpOutline);
+                                if (tmpOutline.getRect(tmpRect) && tmpRect.width() > 0) {
+                                    int relBottom = tmpRect.bottom - target.getTop();
+                                    rfd.setRevealBottom(Math.max(0, relBottom));
+                                    target.invalidate();
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                });
+                va.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(android.animation.Animator animation) {
+                        rfd.setRevealBottom(-1);
+                        target.invalidate();
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static final class SnapshotBlurCache {
         RenderNode node;
         int w;
@@ -5051,9 +5117,10 @@ public class XposedInit implements IXposedHookLoadPackage {
         int sw = snapshotView.getWidth();
         int sh = snapshotView.getHeight();
         if (sw <= 0 || sh <= 0) return null;
-        // Top 65% of the card covers both the expanded top pill and the full dropdown menu
-        int nodeW = sw;
-        int nodeH = Math.min(sh, Math.max(1, Math.round(sh * 0.65f)));
+        // 4x downscaled GPU RenderNode (~64x faster Gaussian blur, visually identical at 22dp radius!)
+        int nodeW = Math.max(1, Math.round(sw * SNAPSHOT_BLUR_DOWNSCALE));
+        int nodeH = Math.max(1, Math.round(Math.min(sh, Math.round(sh * 0.65f)) * SNAPSHOT_BLUR_DOWNSCALE));
+        float scaledBlurPx = Math.max(1.0f, blurPx * SNAPSHOT_BLUR_DOWNSCALE);
 
         Object tag = snapshotView.getTag(TAG_KEY_SNAPSHOT_BLUR_NODE);
         SnapshotBlurCache cache = (tag instanceof SnapshotBlurCache) ? (SnapshotBlurCache) tag : null;
@@ -5063,20 +5130,21 @@ public class XposedInit implements IXposedHookLoadPackage {
             snapshotView.setTag(TAG_KEY_SNAPSHOT_BLUR_NODE, cache);
         }
 
-        boolean needConfig = (cache.w != nodeW || cache.h != nodeH || Math.abs(cache.blurPx - blurPx) > 0.25f);
+        boolean needConfig = (cache.w != nodeW || cache.h != nodeH || Math.abs(cache.blurPx - scaledBlurPx) > 0.25f);
         if (needConfig) {
             cache.node.setPosition(0, 0, nodeW, nodeH);
-            cache.node.setRenderEffect(RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP));
+            cache.node.setRenderEffect(RenderEffect.createBlurEffect(scaledBlurPx, scaledBlurPx, Shader.TileMode.CLAMP));
             cache.node.setAlpha(1.0f);
             cache.w = nodeW;
             cache.h = nodeH;
-            cache.blurPx = blurPx;
+            cache.blurPx = scaledBlurPx;
         }
 
         if (needConfig || cache.dark != isDark || !cache.node.hasDisplayList()) {
             Canvas rc = cache.node.beginRecording(nodeW, nodeH);
             rc.save();
             rc.drawColor(isDark ? 0xFF1A1A1A : 0xFFF2F2F2);
+            rc.scale(SNAPSHOT_BLUR_DOWNSCALE, SNAPSHOT_BLUR_DOWNSCALE);
             snapshotView.draw(rc);
             rc.restore();
             cache.node.endRecording();
@@ -5120,6 +5188,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         private boolean mLastUsedWindowBlur = true;
         private int mLastWinBlurR = -1;
         private float mLastWinCornerR = -1f;
+        private int mRevealBottom = -1;
         private final android.graphics.Matrix mTmpMatrix = new android.graphics.Matrix();
         private final float[] mCurMatrixVals = new float[9];
         private final float[] mLastMatrixVals = new float[9];
@@ -5200,6 +5269,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                     mHasRecorded = false;
                 }
             }
+        }
+
+        void setRevealBottom(int revealBottom) {
+            mRevealBottom = revealBottom;
         }
 
         boolean needsPositionInvalidation() {
@@ -5347,6 +5420,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha255)
                                 : canvas.save();
                         canvas.concat(mTmpMatrix);
+                        canvas.scale(SNAPSHOT_BLUR_UPSCALE, SNAPSHOT_BLUR_UPSCALE);
                         canvas.drawRenderNode(sharedNode);
                         canvas.restoreToCount(saveCount);
                         drewInWindowBlur = true;
@@ -5392,10 +5466,15 @@ public class XposedInit implements IXposedHookLoadPackage {
                             mLastWinCornerR = radius;
                         } catch (Throwable ignored) {}
                     }
-                    mBlurDrawable.setBounds(b.left, b.top, b.right, b.bottom);
-                    mBlurDrawable.setAlpha(alpha255);
-                    mBlurDrawable.setVisible(true, false);
-                    mBlurDrawable.draw(canvas);
+                    int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
+                    if (drawBot <= b.top + 2) {
+                        hideWindowBlur();
+                    } else {
+                        mBlurDrawable.setBounds(b.left, b.top, b.right, drawBot);
+                        mBlurDrawable.setAlpha(alpha255);
+                        mBlurDrawable.setVisible(true, false);
+                        mBlurDrawable.draw(canvas);
+                    }
                 }
             }
 
@@ -5427,14 +5506,12 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
             }
 
-            // 4. Directional specular glass border highlight (identical to HUN)
+            // 4. Directional specular glass border highlight (identical to HUN, zero array allocations)
             if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
-                int[] gradColors = isDark
-                        ? new int[]{0x64FFFFFF, 0x20FFFFFF, 0x36FFFFFF}
-                        : new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
                 mBorderGrad = new LinearGradient(
                         b.left, b.top, b.right, b.bottom,
-                        gradColors, new float[]{0.0f, 0.48f, 1.0f}, Shader.TileMode.CLAMP);
+                        isDark ? sRecentsBorderColorsDark : sRecentsBorderColorsLight,
+                        sRecentsBorderStops, Shader.TileMode.CLAMP);
                 mGradW = w;
                 mGradH = h;
                 mGradDark = isDark;
