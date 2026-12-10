@@ -4669,6 +4669,14 @@ public class XposedInit implements IXposedHookLoadPackage {
                 try { XposedBridge.hookAllMethods(menuCls, "addMenuOptions", menuHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "animateOpenOrClosed", new XC_MethodHook() {
                     @Override
+                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            View mv = (View) param.thisObject;
+                            styleTaskMenuView(mv);
+                            clearTaskCardDimForMenu(mv);
+                        }
+                    }
+                    @Override
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         if (param.thisObject instanceof View) {
                             View mv = (View) param.thisObject;
@@ -5362,7 +5370,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         void syncWindowBlurAlpha(float effAlpha) {
             mEffAlpha = effAlpha;
             if (mBlurDrawable == null) return;
-            if (!isBlurEnabled() || effAlpha <= 0.01f) {
+            if (!isBlurEnabled() || effAlpha <= 0.01f || !mLastUsedWindowBlur) {
                 hideWindowBlur();
                 return;
             }
@@ -5491,9 +5499,103 @@ public class XposedInit implements IXposedHookLoadPackage {
                 return;
             }
 
+            // 1. Live blur layer:
+            //    (A) 4x downscaled shared GPU RenderNode of actual app snapshot (dynamic blur, 2ms GPU,
+            //        automatically clipped 1:1 by HWUI Outline/revealAnimator from Frame 0!)
+            //    (B) SurfaceFlinger BackgroundBlurDrawable (for LiveTileView active app & ClearAllButton over wallpaper)
+            View snapshotView = findVisibleSnapshotView(host, ctx);
+            boolean drewInWindowBlur = false;
+            if (snapshotView != null && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
+                try {
+                    if (!mIsPill && sPrefRecentsNoMenuDim) {
+                        clearScrimInView(snapshotView);
+                    }
+                    hideWindowBlur();
+                    float blurPx = 22.0f * density;
+                    RenderNode sharedNode = getOrRecordSnapshotBlurNode(snapshotView, blurPx, isDark);
+                    if (sharedNode != null) {
+                        mRectF.set(b.left, b.top, b.right, b.bottom);
+                        mPath.reset();
+                        mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
+
+                        canvas.save();
+                        canvas.clipPath(mPath);
+
+                        mTmpMatrix.reset();
+                        snapshotView.transformMatrixToGlobal(mTmpMatrix);
+                        host.transformMatrixToLocal(mTmpMatrix);
+
+                        int saveCount = (combinedAlpha < 0.99f)
+                                ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha255)
+                                : canvas.save();
+                        canvas.concat(mTmpMatrix);
+                        canvas.scale(SNAPSHOT_BLUR_UPSCALE, SNAPSHOT_BLUR_UPSCALE);
+                        canvas.drawRenderNode(sharedNode);
+                        canvas.restoreToCount(saveCount);
+
+                        // 2. Authentic Nothing OS Lucent frosted tint
+                        int frostedColor = getFrostedBackdropColor(ctx, isDark);
+                        int tintA = Math.round(Color.alpha(frostedColor) * combinedAlpha);
+                        if (tintA > 0) {
+                            mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
+                            canvas.drawPath(mPath, mTintPaint);
+                        }
+
+                        // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen
+                        if (Build.VERSION.SDK_INT >= 33 && combinedAlpha > 0.01f && !sHunShaderInitFailed) {
+                            try {
+                                if (sHunFrostedShader == null) {
+                                    sHunFrostedShader = new RuntimeShader(HUN_FROSTED_AGSL);
+                                }
+                                if (mGlassPaint.getShader() != sHunFrostedShader) {
+                                    mGlassPaint.setShader((Shader) sHunFrostedShader);
+                                }
+                                RuntimeShader shader = (RuntimeShader) sHunFrostedShader;
+                                shader.setFloatUniform("uOrigin", (float) b.left, (float) b.top);
+                                shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, h));
+                                shader.setFloatUniform("uAlpha", combinedAlpha);
+                                shader.setFloatUniform("uIsDark", isDark ? 1.0f : 0.0f);
+                                canvas.drawPath(mPath, mGlassPaint);
+                            } catch (Throwable t) {
+                                sHunShaderInitFailed = true;
+                            }
+                        }
+
+                        // 4. Directional specular glass border highlight
+                        if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
+                            mBorderGrad = new LinearGradient(
+                                    b.left, b.top, b.right, b.bottom,
+                                    isDark ? sRecentsBorderColorsDark : sRecentsBorderColorsLight,
+                                    sRecentsBorderStops, Shader.TileMode.CLAMP);
+                            mGradW = w;
+                            mGradH = h;
+                            mGradDark = isDark;
+                            mBorderPaint.setShader(mBorderGrad);
+                        }
+                        mBorderPaint.setAlpha(alpha255);
+                        mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * density));
+                        canvas.drawPath(mPath, mBorderPaint);
+
+                        if (mRipple != null) {
+                            try {
+                                mRipple.setBounds(b.left, b.top, b.right, b.bottom);
+                                mRipple.draw(canvas);
+                            } catch (Throwable ignored) {}
+                        }
+                        canvas.restore();
+                        drewInWindowBlur = true;
+                        mLastUsedWindowBlur = false;
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            // (B) SurfaceFlinger BackgroundBlurDrawable path (LiveTileView active card & ClearAllButton)
+            mLastUsedWindowBlur = true;
             int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
             int drawH = drawBot - b.top;
-            int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
+            float effA = (mKind == KIND_CLEAR_ALL) ? mEffAlpha : Math.max(mEffAlpha, 0.01f);
+            int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * effA)));
             if (drawH <= 2 || winAlpha <= 2) {
                 hideWindowBlur();
                 return;
@@ -5508,7 +5610,6 @@ public class XposedInit implements IXposedHookLoadPackage {
             canvas.save();
             canvas.clipPath(mPath);
 
-            // 1. Live SurfaceFlinger BackgroundBlurDrawable (1:1 identical engine to Heads-Up Notifications & ClearAllButton!)
             ensureBlurReflection(ctx.getClassLoader());
             if (mBlurDrawable == null && sCreateBackgroundBlurDrawableMethod != null) {
                 Object vri = null;
@@ -5549,7 +5650,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 mBlurDrawable.draw(canvas);
             }
 
-            // 2. Authentic Nothing OS Lucent frosted tint (identical to HUN)
+            // 2. Authentic Nothing OS Lucent frosted tint
             int frostedColor = getFrostedBackdropColor(ctx, isDark);
             int tintA = Math.round(Color.alpha(frostedColor) * drawAlphaF);
             if (tintA > 0) {
@@ -5557,7 +5658,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 canvas.drawPath(mPath, mTintPaint);
             }
 
-            // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen (identical to HUN)
+            // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen
             if (Build.VERSION.SDK_INT >= 33 && drawAlphaF > 0.01f && !sHunShaderInitFailed) {
                 try {
                     if (sHunFrostedShader == null) {
@@ -5577,7 +5678,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
             }
 
-            // 4. Directional specular glass border highlight (identical to HUN, zero array allocations)
+            // 4. Directional specular glass border highlight
             if (mBorderGrad == null || mGradW != w || mGradH != drawH || mGradDark != isDark) {
                 mBorderGrad = new LinearGradient(
                         b.left, b.top, b.right, drawBot,
