@@ -236,6 +236,9 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static final int TAG_KEY_LAST_CORNER_RADII = 0x7f0b9113;
     private static final int TAG_KEY_HUN_BORDER_CACHE = 0x7f0b9114;
     private static final int TAG_KEY_VOL_CAPTIONS_HIDDEN = 0x7f0b9115;
+    private static final int TAG_KEY_RECENTS_FROSTED = 0x7f0b9116;
+    private static final int TAG_KEY_RECENTS_PREDRAW = 0x7f0b9117;
+    private static volatile boolean sLauncherInitialized = false;
 
     // Fast ThreadLocal guard replacing expensive Thread.getStackTrace() in Compose BackgroundKt hook
     private static final ThreadLocal<Boolean> sInShortcutBg = new ThreadLocal<>();
@@ -310,6 +313,24 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
+        if ("com.nothing.launcher".equals(lpparam.packageName)) {
+            Log.e(TAG, "NothingBlurShortcuts handleLoadPackage in com.nothing.launcher");
+            try {
+                XposedBridge.hookAllMethods(Application.class, "onCreate", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        Application app = (Application) param.thisObject;
+                        if (app != null && "com.nothing.launcher".equals(app.getPackageName())) {
+                            sAppContext = app;
+                            initLauncher(app.getClassLoader());
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {}
+            initLauncher(lpparam.classLoader);
+            return;
+        }
+
         if (!lpparam.packageName.equals("com.android.systemui")) {
             return;
         }
@@ -4277,5 +4298,474 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
         }
         return null;
+    }
+
+    // =========================================================================
+    // NOTHING LAUNCHER (RECENTS / OVERVIEW) FROSTED GLASS BLUR
+    // =========================================================================
+
+    private static synchronized void initLauncher(ClassLoader cl) {
+        if (cl == null || sLauncherInitialized) return;
+        try {
+            cl.loadClass("com.android.quickstep.views.ClearAllButton");
+            sLauncherInitialized = true;
+        } catch (Throwable ignored) {
+            return;
+        }
+
+        // 1. Discover FrostedBackdropProvider, FrostedBackdropDrawable & LucentColorUtils in com.nothing.launcher
+        try {
+            providerClass = cl.loadClass("com.nothing.cardhost.frosted.FrostedBackdropProvider");
+            XposedBridge.hookAllConstructors(providerClass, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    backdropProvider = param.thisObject;
+                }
+            });
+            try {
+                Object companion = XposedHelpers.getStaticObjectField(providerClass, "Companion");
+                backdropProvider = XposedHelpers.callMethod(companion, "getInstance");
+            } catch (Throwable ignored) {}
+
+            drawableClass = cl.loadClass("com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable");
+            for (Method m : drawableClass.getDeclaredMethods()) {
+                String name = m.getName();
+                if (name.equals("setClipRadius")) setClipRadiusMethod = m;
+                else if (name.equals("updateOffset")) updateOffsetMethod = m;
+                else if (name.equals("setAnimateEntrance")) setAnimateEntranceMethod = m;
+                else if (name.equals("completeTransitionNow")) completeTransitionNowMethod = m;
+                else if (name.equals("onThemeChanged")) onThemeChangedMethod = m;
+            }
+            if (setClipRadiusMethod != null) setClipRadiusMethod.setAccessible(true);
+            if (updateOffsetMethod != null) updateOffsetMethod.setAccessible(true);
+            if (setAnimateEntranceMethod != null) setAnimateEntranceMethod.setAccessible(true);
+            if (completeTransitionNowMethod != null) completeTransitionNowMethod.setAccessible(true);
+            if (onThemeChangedMethod != null) onThemeChangedMethod.setAccessible(true);
+        } catch (Throwable t) {
+            Log.e(TAG, "Launcher Frosted classes check: " + t.getMessage());
+        }
+
+        try {
+            Class<?> lucentCls = cl.loadClass("com.nothing.commBase.lucent.LucentColorUtils");
+            sLucentColorUtilsInstance = XposedHelpers.getStaticObjectField(lucentCls, "INSTANCE");
+            sGetLucentColorMethod = lucentCls.getMethod("getLucentColor", Context.class, String.class);
+            sGetLucentColorMethod.setAccessible(true);
+        } catch (Throwable ignored) {}
+
+        // 2. Hook ClearAllButton ("Очистить все" pill)
+        try {
+            final Class<?> clearAllCls = cl.loadClass("com.android.quickstep.views.ClearAllButton");
+            XC_MethodHook clearAllHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    if (param.thisObject instanceof View) {
+                        final View v = (View) param.thisObject;
+                        v.setBackgroundTintList(null);
+                        attachRecentsFrosted(v, true, 0f);
+                        v.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                v.setBackgroundTintList(null);
+                                attachRecentsFrosted(v, true, 0f);
+                            }
+                        });
+                    }
+                }
+            };
+            try { XposedBridge.hookAllConstructors(clearAllCls, clearAllHook); } catch (Throwable ignored) {}
+            for (Method m : clearAllCls.getDeclaredMethods()) {
+                String mn = m.getName();
+                if (mn.equals("onLayout") || mn.equals("onRecentsViewScroll") || mn.equals("updateAlpha")
+                        || mn.equals("setContentAlpha") || mn.equals("setVisibility") || mn.equals("onAttachedToWindow")
+                        || mn.equals("onFinishInflate") || mn.startsWith("update")) {
+                    try {
+                        m.setAccessible(true);
+                        XposedBridge.hookMethod(m, new XC_MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                                if (param.thisObject instanceof View) {
+                                    View v = (View) param.thisObject;
+                                    if (!(v.getBackground() instanceof RecentsFrostedDrawable)) {
+                                        v.setBackgroundTintList(null);
+                                        attachRecentsFrosted(v, true, 0f);
+                                    }
+                                }
+                            }
+                        });
+                    } catch (Throwable ignored) {}
+                }
+            }
+            // Also hook LauncherRecentsView.onFinishInflate to catch ClearAllButton right after XML inflation
+            try {
+                Class<?> rvCls = cl.loadClass("com.android.quickstep.views.RecentsView");
+                XposedBridge.hookAllMethods(rvCls, "onFinishInflate", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            View rv = (View) param.thisObject;
+                            Context ctx = rv.getContext();
+                            if (ctx != null) {
+                                int cid = ctx.getResources().getIdentifier("clear_all", "id", ctx.getPackageName());
+                                if (cid != 0) {
+                                    View ca = rv.findViewById(cid);
+                                    if (ca != null) {
+                                        ca.setBackgroundTintList(null);
+                                        attachRecentsFrosted(ca, true, 0f);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {}
+            // Intercept any late setBackground / setBackgroundResource / setBackgroundDrawable on ClearAllButton
+            try {
+                XposedBridge.hookAllMethods(View.class, "setBackgroundDrawable", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                        if (clearAllCls.isInstance(param.thisObject)
+                                && param.args.length > 0
+                                && !(param.args[0] instanceof RecentsFrostedDrawable)) {
+                            View v = (View) param.thisObject;
+                            v.setBackgroundTintList(null);
+                            Drawable orig = (param.args[0] instanceof Drawable) ? (Drawable) param.args[0] : null;
+                            param.args[0] = getOrCreateRecentsFrosted(v, true, 0f, orig);
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {}
+            Log.e(TAG, "Hooked ClearAllButton for Recents frosted glass blur!");
+        } catch (Throwable t) {
+            Log.e(TAG, "ClearAllButton hook check: " + t.getMessage());
+        }
+
+        // 3. Hook IconAppChipView (Top app pill "[ ▶ YouTube ^ ]")
+        try {
+            Class<?> chipCls = cl.loadClass("com.android.quickstep.views.IconAppChipView");
+            XC_MethodHook chipHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    if (param.thisObject instanceof View) {
+                        View chip = (View) param.thisObject;
+                        attachRecentsFrosted(chip, true, 0f);
+                        // Remove solid opaque circle behind the expand chevron arrow so it blends seamlessly with frosted glass
+                        try {
+                            Context ctx = chip.getContext();
+                            if (ctx != null) {
+                                int arrowId = ctx.getResources().getIdentifier("icon_arrow", "id", ctx.getPackageName());
+                                if (arrowId != 0) {
+                                    View arrow = chip.findViewById(arrowId);
+                                    if (arrow != null && arrow.getBackground() != null) {
+                                        arrow.setBackground(null);
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            };
+            try { XposedBridge.hookAllMethods(chipCls, "onFinishInflate", chipHook); } catch (Throwable ignored) {}
+            try { XposedBridge.hookAllMethods(chipCls, "onAttachedToWindow", chipHook); } catch (Throwable ignored) {}
+            try { XposedBridge.hookAllMethods(chipCls, "reset", chipHook); } catch (Throwable ignored) {}
+            try { XposedBridge.hookAllMethods(chipCls, "setBackground", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                    if (param.args.length > 0 && !(param.args[0] instanceof RecentsFrostedDrawable) && param.thisObject instanceof View) {
+                        View v = (View) param.thisObject;
+                        RecentsFrostedDrawable rfd = getOrCreateRecentsFrosted(v, true, 0f, param.args[0] instanceof Drawable ? (Drawable) param.args[0] : null);
+                        param.args[0] = rfd;
+                    }
+                }
+            }); } catch (Throwable ignored) {}
+            Log.e(TAG, "Hooked IconAppChipView for Recents frosted glass blur!");
+        } catch (Throwable t) {
+            Log.e(TAG, "IconAppChipView hook check: " + t.getMessage());
+        }
+
+        // 4. Hook TaskMenuView & TaskMenuViewWithArrow (Dropdown menu under top app pill)
+        String[] menuClasses = {
+                "com.android.quickstep.views.TaskMenuView",
+                "com.android.quickstep.views.TaskMenuViewWithArrow"
+        };
+        for (String clsName : menuClasses) {
+            try {
+                Class<?> menuCls = cl.loadClass(clsName);
+                XC_MethodHook menuHook = new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            styleTaskMenuView((View) param.thisObject);
+                        }
+                    }
+                };
+                try { XposedBridge.hookAllMethods(menuCls, "onFinishInflate", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "onAttachedToWindow", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "populateAndShowForTask", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "addMenuOption", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "addMenuOptions", menuHook); } catch (Throwable ignored) {}
+                Log.e(TAG, "Hooked " + clsName + " for Recents frosted glass blur!");
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void styleTaskMenuView(View menuView) {
+        if (menuView == null) return;
+        Context ctx = menuView.getContext();
+        if (ctx == null) return;
+        float density = ctx.getResources().getDisplayMetrics().density;
+        float cardRadius = 24.0f * density;
+
+        View optionLayout = null;
+        try {
+            Object ol = XposedHelpers.getObjectField(menuView, "mOptionLayout");
+            if (ol instanceof View) optionLayout = (View) ol;
+        } catch (Throwable ignored) {}
+        if (optionLayout == null) {
+            try {
+                int id = ctx.getResources().getIdentifier("menu_option_layout", "id", ctx.getPackageName());
+                if (id != 0) optionLayout = menuView.findViewById(id);
+            } catch (Throwable ignored) {}
+        }
+
+        View targetContainer = (optionLayout != null) ? optionLayout : menuView;
+        attachRecentsFrosted(targetContainer, false, cardRadius);
+
+        // If optionLayout is a child of menuView, clear solid background on outer menuView so there's no double plate
+        if (optionLayout != null && menuView != optionLayout && menuView.getBackground() != null
+                && !(menuView.getBackground() instanceof RecentsFrostedDrawable)) {
+            menuView.setBackground(null);
+        }
+
+        // Strip opaque plates from individual option rows inside mOptionLayout while keeping RippleDrawable touch feedback
+        if (targetContainer instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) targetContainer;
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                View child = vg.getChildAt(i);
+                if (child == null) continue;
+                Drawable bg = child.getBackground();
+                if (bg != null && !(bg instanceof RecentsFrostedDrawable)) {
+                    if (bg instanceof android.graphics.drawable.RippleDrawable) {
+                        android.graphics.drawable.RippleDrawable rd = (android.graphics.drawable.RippleDrawable) bg.mutate();
+                        int layers = rd.getNumberOfLayers();
+                        for (int li = 0; li < layers; li++) {
+                            if (rd.getId(li) != android.R.id.mask) {
+                                Drawable layer = rd.getDrawable(li);
+                                if (layer != null) layer.setAlpha(0);
+                            }
+                        }
+                        child.setBackground(rd);
+                    } else {
+                        child.setBackground(null);
+                    }
+                }
+            }
+        }
+    }
+
+    private static RecentsFrostedDrawable getOrCreateRecentsFrosted(View v, boolean isPill, float fixedRadiusPx, Drawable origBg) {
+        Object existing = v.getTag(TAG_KEY_RECENTS_FROSTED);
+        if (existing instanceof RecentsFrostedDrawable) {
+            RecentsFrostedDrawable rfd = (RecentsFrostedDrawable) existing;
+            rfd.setShapeConfig(isPill, fixedRadiusPx);
+            return rfd;
+        }
+        Drawable ripple = null;
+        if (origBg instanceof android.graphics.drawable.RippleDrawable) {
+            ripple = origBg;
+        } else if (origBg instanceof LayerDrawable) {
+            LayerDrawable ld = (LayerDrawable) origBg;
+            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
+                Drawable l = ld.getDrawable(i);
+                if (l instanceof android.graphics.drawable.RippleDrawable) {
+                    ripple = l;
+                    break;
+                }
+            }
+        }
+        RecentsFrostedDrawable rfd = new RecentsFrostedDrawable(v, isPill, fixedRadiusPx, ripple);
+        v.setTag(TAG_KEY_RECENTS_FROSTED, rfd);
+        ensureRecentsPreDraw(v);
+        return rfd;
+    }
+
+    private static void attachRecentsFrosted(View v, boolean isPill, float fixedRadiusPx) {
+        if (v == null) return;
+        Drawable cur = v.getBackground();
+        if (cur instanceof RecentsFrostedDrawable) {
+            ((RecentsFrostedDrawable) cur).setShapeConfig(isPill, fixedRadiusPx);
+            ensureRecentsPreDraw(v);
+            return;
+        }
+        RecentsFrostedDrawable rfd = getOrCreateRecentsFrosted(v, isPill, fixedRadiusPx, cur);
+        v.setBackground(rfd);
+        v.invalidate();
+    }
+
+    private static void ensureRecentsPreDraw(final View v) {
+        if (v == null || Boolean.TRUE.equals(v.getTag(TAG_KEY_RECENTS_PREDRAW))) return;
+        ViewTreeObserver vto = v.getViewTreeObserver();
+        if (vto == null || !vto.isAlive()) return;
+        v.setTag(TAG_KEY_RECENTS_PREDRAW, Boolean.TRUE);
+        final WeakReference<View> ref = new WeakReference<>(v);
+        final int[] loc = new int[2];
+        vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            private int mLastX = Integer.MIN_VALUE;
+            private int mLastY = Integer.MIN_VALUE;
+            private int mLastW = -1;
+            private int mLastH = -1;
+
+            @Override
+            public boolean onPreDraw() {
+                View target = ref.get();
+                if (target == null || !target.isAttachedToWindow() || !target.isShown()) return true;
+                target.getLocationOnScreen(loc);
+                int w = target.getWidth();
+                int h = target.getHeight();
+                if (loc[0] != mLastX || loc[1] != mLastY || w != mLastW || h != mLastH) {
+                    mLastX = loc[0];
+                    mLastY = loc[1];
+                    mLastW = w;
+                    mLastH = h;
+                    target.invalidate();
+                }
+                return true;
+            }
+        });
+    }
+
+    /**
+     * Authentic Nothing OS Frosted Glass drawable for Recents pills & dropdown menu.
+     * Extends GradientDrawable so any Launcher/Quickstep cast to GradientDrawable stays 100% crash-safe.
+     */
+    private static class RecentsFrostedDrawable extends GradientDrawable {
+        private final WeakReference<View> mHostRef;
+        private boolean mIsPill;
+        private float mFixedRadiusPx;
+        private final Drawable mRipple;
+        private Drawable mFrosted;
+        private int mLastUiMode = -1;
+        private final int[] mLoc = new int[2];
+        private final RectF mRectF = new RectF();
+        private final Path mPath = new Path();
+        private final Paint mBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mFallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        RecentsFrostedDrawable(View host, boolean isPill, float fixedRadiusPx, Drawable ripple) {
+            super();
+            mHostRef = new WeakReference<>(host);
+            mIsPill = isPill;
+            mFixedRadiusPx = fixedRadiusPx;
+            mRipple = ripple;
+            mBorderPaint.setStyle(Paint.Style.STROKE);
+            mFallbackPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setShapeConfig(boolean isPill, float fixedRadiusPx) {
+            mIsPill = isPill;
+            mFixedRadiusPx = fixedRadiusPx;
+        }
+
+        @Override
+        public Drawable mutate() {
+            return this;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            View host = mHostRef.get();
+            if (host == null) return;
+            Rect b = getBounds();
+            int w = b.width();
+            int h = b.height();
+            if (w <= 0 || h <= 0) return;
+
+            Context ctx = host.getContext();
+            if (ctx == null) return;
+            float density = ctx.getResources().getDisplayMetrics().density;
+            int uiMode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
+
+            float radius = mIsPill ? (Math.min(w, h) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, h) / 2.0f);
+
+            if (backdropProvider == null && providerClass != null) {
+                try {
+                    Object companion = XposedHelpers.getStaticObjectField(providerClass, "Companion");
+                    backdropProvider = XposedHelpers.callMethod(companion, "getInstance");
+                } catch (Throwable ignored) {}
+            }
+
+            if (mFrosted == null && backdropProvider != null && drawableClass != null) {
+                try {
+                    Drawable created = (Drawable) XposedHelpers.newInstance(drawableClass, ctx, backdropProvider);
+                    if (created != null) {
+                        created.setCallback(null);
+                        if (setAnimateEntranceMethod != null) {
+                            try { setAnimateEntranceMethod.invoke(created, false); } catch (Throwable ignored) {}
+                        }
+                        if (completeTransitionNowMethod != null) {
+                            try { completeTransitionNowMethod.invoke(created); } catch (Throwable ignored) {}
+                        }
+                        if (onThemeChangedMethod != null) {
+                            try { onThemeChangedMethod.invoke(created); } catch (Throwable ignored) {}
+                        }
+                        mFrosted = created;
+                        mLastUiMode = uiMode;
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            mRectF.set(b.left, b.top, b.right, b.bottom);
+            mPath.reset();
+            mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
+
+            int alpha255 = getAlpha();
+            if (alpha255 <= 0) return;
+
+            canvas.save();
+            canvas.clipPath(mPath);
+
+            if (mFrosted != null) {
+                if (mLastUiMode != uiMode) {
+                    if (onThemeChangedMethod != null) {
+                        try { onThemeChangedMethod.invoke(mFrosted); } catch (Throwable ignored) {}
+                    }
+                    mLastUiMode = uiMode;
+                }
+                if (setClipRadiusMethod != null) {
+                    try { setClipRadiusMethod.invoke(mFrosted, radius); } catch (Throwable ignored) {}
+                }
+                host.getLocationOnScreen(mLoc);
+                if (updateOffsetMethod != null) {
+                    try { updateOffsetMethod.invoke(mFrosted, (float) (mLoc[0] + b.left), (float) (mLoc[1] + b.top)); } catch (Throwable ignored) {}
+                }
+                mFrosted.setBounds(b.left, b.top, b.right, b.bottom);
+                mFrosted.setAlpha(alpha255);
+                mFrosted.draw(canvas);
+            } else {
+                int fallbackColor = getFrostedBackdropColor(ctx, isDark);
+                int a = Math.round(Color.alpha(fallbackColor) * (alpha255 / 255f));
+                mFallbackPaint.setColor((fallbackColor & 0x00FFFFFF) | (a << 24));
+                canvas.drawPath(mPath, mFallbackPaint);
+            }
+
+            // Crisp specular glass border matching Nothing OS aesthetic
+            int borderColor = isDark ? 0x30FFFFFF : 0x48FFFFFF;
+            int borderA = Math.round(Color.alpha(borderColor) * (alpha255 / 255f));
+            if (borderA > 0) {
+                mBorderPaint.setColor((borderColor & 0x00FFFFFF) | (borderA << 24));
+                mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.0f * density));
+                canvas.drawPath(mPath, mBorderPaint);
+            }
+
+            if (mRipple != null) {
+                try {
+                    mRipple.setBounds(b.left, b.top, b.right, b.bottom);
+                    mRipple.draw(canvas);
+                } catch (Throwable ignored) {}
+            }
+
+            canvas.restore();
+        }
     }
 }
