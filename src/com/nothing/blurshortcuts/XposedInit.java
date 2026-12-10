@@ -5052,6 +5052,36 @@ public class XposedInit implements IXposedHookLoadPackage {
         private boolean mGradDark = false;
         private int mIdSnapshot = -1;
         private int mIdLiveTile = -1;
+        private static Field sChipBgRectField = null;
+        private static boolean sChipBgRectChecked = false;
+
+        private static Rect getChipBgRect(View host) {
+            if (!sChipBgRectChecked) {
+                sChipBgRectChecked = true;
+                try {
+                    Class<?> c = host.getClass();
+                    while (c != null && c != Object.class && c != View.class) {
+                        try {
+                            Field f = c.getDeclaredField("backgroundRelativeLtrLocation");
+                            f.setAccessible(true);
+                            sChipBgRectField = f;
+                            break;
+                        } catch (NoSuchFieldException ignored) {}
+                        c = c.getSuperclass();
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (sChipBgRectField != null) {
+                try {
+                    Object val = sChipBgRectField.get(host);
+                    if (val instanceof Rect) {
+                        Rect r = (Rect) val;
+                        if (r.width() > 0 && r.height() > 0) return r;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            return null;
+        }
 
         RecentsFrostedDrawable(View host, boolean isPill, float fixedRadiusPx, Drawable ripple, Drawable stockBg, int kind) {
             super();
@@ -5161,6 +5191,12 @@ public class XposedInit implements IXposedHookLoadPackage {
             View host = mHostRef.get();
             if (host == null) return;
             Rect b = getBounds();
+            if (mKind == KIND_PILL) {
+                Rect chipRect = getChipBgRect(host);
+                if (chipRect != null) {
+                    b = chipRect;
+                }
+            }
             int w = b.width();
             int h = b.height();
             if (w <= 0 || h <= 0) {
