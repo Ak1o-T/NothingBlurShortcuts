@@ -5040,6 +5040,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             private int mLastH = -1;
             private int mLastChipR = -1;
             private int mLastChipB = -1;
+            private boolean mWasVisible = false;
 
             @Override
             public boolean onPreDraw() {
@@ -5071,11 +5072,17 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
                 }
 
+                boolean forceInvalidate = false;
                 if (rfd != null) {
                     if (rfd.isClearAllKind()) {
                         rfd.syncWindowBlurAlpha(effAlpha);
                         if (effAlpha <= 0.01f) {
+                            mWasVisible = false;
                             return true;
+                        }
+                        if (!mWasVisible) {
+                            mWasVisible = true;
+                            forceInvalidate = true;
                         }
                     } else if (!target.isAttachedToWindow() || !target.isShown()) {
                         rfd.hideWindowBlur();
@@ -5095,7 +5102,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
                 }
 
-                if (loc[0] != mLastX || loc[1] != mLastY || w != mLastW || h != mLastH
+                if (forceInvalidate || loc[0] != mLastX || loc[1] != mLastY || w != mLastW || h != mLastH
                         || chipR != mLastChipR || chipB != mLastChipB) {
                     mLastX = loc[0];
                     mLastY = loc[1];
@@ -5426,10 +5433,19 @@ public class XposedInit implements IXposedHookLoadPackage {
                     Object created = sCreateBackgroundBlurDrawableMethod.invoke(vri);
                     if (created instanceof Drawable) {
                         mBlurDrawable = (Drawable) created;
+                        float density = ctx.getResources().getDisplayMetrics().density;
+                        int blurR = Math.round(26.0f * density);
+                        if (sSetBlurRadiusMethod != null) {
+                            try {
+                                sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR);
+                                mLastWinBlurR = blurR;
+                            } catch (Throwable ignored) { mLastWinBlurR = -1; }
+                        } else {
+                            mLastWinBlurR = -1;
+                        }
+                        mLastWinCornerR = -1f;
                         mBlurDrawable.setAlpha(0);
                         mBlurDrawable.setVisible(false, false);
-                        mLastWinBlurR = -1;
-                        mLastWinCornerR = -1f;
                     }
                 } catch (Throwable ignored) {}
             }
