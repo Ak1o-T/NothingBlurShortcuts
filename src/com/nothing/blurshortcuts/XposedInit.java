@@ -5002,6 +5002,8 @@ public class XposedInit implements IXposedHookLoadPackage {
             private int mLastY = Integer.MIN_VALUE;
             private int mLastW = -1;
             private int mLastH = -1;
+            private int mLastChipR = -1;
+            private int mLastChipB = -1;
 
             @Override
             public boolean onPreDraw() {
@@ -5038,18 +5040,28 @@ public class XposedInit implements IXposedHookLoadPackage {
                     if (effAlpha <= 0.01f) {
                         return true;
                     }
-                    if (!rfd.needsPositionInvalidation()) {
-                        return true;
-                    }
                 } else if (effAlpha <= 0.01f) {
                     return true;
                 }
 
-                if (loc[0] != mLastX || loc[1] != mLastY || w != mLastW || h != mLastH) {
+                int chipR = -1;
+                int chipB = -1;
+                if (rfd != null && rfd.isPillKind()) {
+                    Rect cr = RecentsFrostedDrawable.getChipBgRect(target);
+                    if (cr != null) {
+                        chipR = cr.right;
+                        chipB = cr.bottom;
+                    }
+                }
+
+                if (loc[0] != mLastX || loc[1] != mLastY || w != mLastW || h != mLastH
+                        || chipR != mLastChipR || chipB != mLastChipB) {
                     mLastX = loc[0];
                     mLastY = loc[1];
                     mLastW = w;
                     mLastH = h;
+                    mLastChipR = chipR;
+                    mLastChipB = chipB;
                     target.invalidate();
                 }
                 return true;
@@ -5343,10 +5355,14 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
         }
 
+        boolean isPillKind() {
+            return mKind == KIND_PILL;
+        }
+
         void syncWindowBlurAlpha(float effAlpha) {
             mEffAlpha = effAlpha;
             if (mBlurDrawable == null) return;
-            if (!isBlurEnabled() || effAlpha <= 0.01f || !mLastUsedWindowBlur) {
+            if (!isBlurEnabled() || effAlpha <= 0.01f) {
                 hideWindowBlur();
                 return;
             }
@@ -5475,104 +5491,74 @@ public class XposedInit implements IXposedHookLoadPackage {
                 return;
             }
 
-            mRectF.set(b.left, b.top, b.right, b.bottom);
+            int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
+            int drawH = drawBot - b.top;
+            int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
+            if (drawH <= 2 || winAlpha <= 2) {
+                hideWindowBlur();
+                return;
+            }
+            float drawAlphaF = winAlpha / 255f;
+            float drawRadius = mIsPill ? (Math.min(w, drawH) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, drawH) / 2.0f);
+
+            mRectF.set(b.left, b.top, b.right, drawBot);
             mPath.reset();
-            mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
+            mPath.addRoundRect(mRectF, drawRadius, drawRadius, Path.Direction.CW);
 
             canvas.save();
             canvas.clipPath(mPath);
 
-            // 1. Live blur layer:
-            //    (A) Shared GPU RenderNode + RenderEffect blur of actual app snapshot (recorded ONCE per card -> 120Hz!)
-            //    (B) SurfaceFlinger BackgroundBlurDrawable (for LiveTileView active app & ClearAllButton over wallpaper)
-            View snapshotView = findVisibleSnapshotView(host, ctx);
-            boolean drewInWindowBlur = false;
-            if (snapshotView != null && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
-                try {
-                    if (!mIsPill && sPrefRecentsNoMenuDim) {
-                        clearScrimInView(snapshotView);
+            // 1. Live SurfaceFlinger BackgroundBlurDrawable (1:1 identical engine to Heads-Up Notifications & ClearAllButton!)
+            ensureBlurReflection(ctx.getClassLoader());
+            if (mBlurDrawable == null && sCreateBackgroundBlurDrawableMethod != null) {
+                Object vri = null;
+                if (sGetViewRootImplMethod != null) {
+                    try { vri = sGetViewRootImplMethod.invoke(host); } catch (Throwable ignored) {}
+                    if (vri == null && host.getRootView() != null) {
+                        try { vri = sGetViewRootImplMethod.invoke(host.getRootView()); } catch (Throwable ignored) {}
                     }
-                    hideWindowBlur();
-                    float blurPx = 22.0f * density;
-                    RenderNode sharedNode = getOrRecordSnapshotBlurNode(snapshotView, blurPx, isDark);
-                    if (sharedNode != null) {
-                        mTmpMatrix.reset();
-                        snapshotView.transformMatrixToGlobal(mTmpMatrix);
-                        host.transformMatrixToLocal(mTmpMatrix);
-
-                        int saveCount = (combinedAlpha < 0.99f)
-                                ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha255)
-                                : canvas.save();
-                        canvas.concat(mTmpMatrix);
-                        canvas.scale(SNAPSHOT_BLUR_UPSCALE, SNAPSHOT_BLUR_UPSCALE);
-                        canvas.drawRenderNode(sharedNode);
-                        canvas.restoreToCount(saveCount);
-                        drewInWindowBlur = true;
-                        mLastUsedWindowBlur = false;
-                    }
-                } catch (Throwable ignored) {}
-            }
-
-            if (!drewInWindowBlur) {
-                mLastUsedWindowBlur = true;
-                // Live SurfaceFlinger BackgroundBlurDrawable (same engine as HUN!)
-                ensureBlurReflection(ctx.getClassLoader());
-                if (mBlurDrawable == null && sCreateBackgroundBlurDrawableMethod != null) {
-                    Object vri = null;
-                    if (sGetViewRootImplMethod != null) {
-                        try { vri = sGetViewRootImplMethod.invoke(host); } catch (Throwable ignored) {}
-                        if (vri == null && host.getRootView() != null) {
-                            try { vri = sGetViewRootImplMethod.invoke(host.getRootView()); } catch (Throwable ignored) {}
+                }
+                if (vri != null) {
+                    try {
+                        Object created = sCreateBackgroundBlurDrawableMethod.invoke(vri);
+                        if (created instanceof Drawable) {
+                            mBlurDrawable = (Drawable) created;
+                            mLastWinBlurR = -1;
+                            mLastWinCornerR = -1f;
                         }
-                    }
-                    if (vri != null) {
-                        try {
-                            Object created = sCreateBackgroundBlurDrawableMethod.invoke(vri);
-                            if (created instanceof Drawable) {
-                                mBlurDrawable = (Drawable) created;
-                                mLastWinBlurR = -1;
-                                mLastWinCornerR = -1f;
-                            }
-                        } catch (Throwable ignored) {}
-                    }
+                    } catch (Throwable ignored) {}
                 }
-                if (mBlurDrawable != null) {
-                    int blurR = Math.round(26.0f * density);
-                    if (blurR != mLastWinBlurR && sSetBlurRadiusMethod != null) {
-                        try {
-                            sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR);
-                            mLastWinBlurR = blurR;
-                        } catch (Throwable ignored) {}
-                    }
-                    if (Math.abs(radius - mLastWinCornerR) > 0.25f && sSetCornerRadiusSingleMethod != null) {
-                        try {
-                            sSetCornerRadiusSingleMethod.invoke(mBlurDrawable, radius);
-                            mLastWinCornerR = radius;
-                        } catch (Throwable ignored) {}
-                    }
-                    int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
-                    int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
-                    if (drawBot <= b.top + 2 || winAlpha <= 2) {
-                        hideWindowBlur();
-                    } else {
-                        mBlurDrawable.setBounds(b.left, b.top, b.right, drawBot);
-                        mBlurDrawable.setAlpha(winAlpha);
-                        mBlurDrawable.setVisible(true, false);
-                        mBlurDrawable.draw(canvas);
-                    }
+            }
+            if (mBlurDrawable != null) {
+                int blurR = Math.round(26.0f * density);
+                if (blurR != mLastWinBlurR && sSetBlurRadiusMethod != null) {
+                    try {
+                        sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR);
+                        mLastWinBlurR = blurR;
+                    } catch (Throwable ignored) {}
                 }
+                if (Math.abs(drawRadius - mLastWinCornerR) > 0.25f && sSetCornerRadiusSingleMethod != null) {
+                    try {
+                        sSetCornerRadiusSingleMethod.invoke(mBlurDrawable, drawRadius);
+                        mLastWinCornerR = drawRadius;
+                    } catch (Throwable ignored) {}
+                }
+                mBlurDrawable.setBounds(b.left, b.top, b.right, drawBot);
+                mBlurDrawable.setAlpha(winAlpha);
+                mBlurDrawable.setVisible(true, false);
+                mBlurDrawable.draw(canvas);
             }
 
             // 2. Authentic Nothing OS Lucent frosted tint (identical to HUN)
             int frostedColor = getFrostedBackdropColor(ctx, isDark);
-            int tintA = Math.round(Color.alpha(frostedColor) * combinedAlpha);
+            int tintA = Math.round(Color.alpha(frostedColor) * drawAlphaF);
             if (tintA > 0) {
                 mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
                 canvas.drawPath(mPath, mTintPaint);
             }
 
             // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen (identical to HUN)
-            if (Build.VERSION.SDK_INT >= 33 && combinedAlpha > 0.01f && !sHunShaderInitFailed) {
+            if (Build.VERSION.SDK_INT >= 33 && drawAlphaF > 0.01f && !sHunShaderInitFailed) {
                 try {
                     if (sHunFrostedShader == null) {
                         sHunFrostedShader = new RuntimeShader(HUN_FROSTED_AGSL);
@@ -5582,8 +5568,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
                     RuntimeShader shader = (RuntimeShader) sHunFrostedShader;
                     shader.setFloatUniform("uOrigin", (float) b.left, (float) b.top);
-                    shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, h));
-                    shader.setFloatUniform("uAlpha", combinedAlpha);
+                    shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, drawH));
+                    shader.setFloatUniform("uAlpha", drawAlphaF);
                     shader.setFloatUniform("uIsDark", isDark ? 1.0f : 0.0f);
                     canvas.drawPath(mPath, mGlassPaint);
                 } catch (Throwable t) {
@@ -5592,17 +5578,17 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
 
             // 4. Directional specular glass border highlight (identical to HUN, zero array allocations)
-            if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
+            if (mBorderGrad == null || mGradW != w || mGradH != drawH || mGradDark != isDark) {
                 mBorderGrad = new LinearGradient(
-                        b.left, b.top, b.right, b.bottom,
+                        b.left, b.top, b.right, drawBot,
                         isDark ? sRecentsBorderColorsDark : sRecentsBorderColorsLight,
                         sRecentsBorderStops, Shader.TileMode.CLAMP);
                 mGradW = w;
-                mGradH = h;
+                mGradH = drawH;
                 mGradDark = isDark;
                 mBorderPaint.setShader(mBorderGrad);
             }
-            mBorderPaint.setAlpha(alpha255);
+            mBorderPaint.setAlpha(winAlpha);
             mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * density));
             canvas.drawPath(mPath, mBorderPaint);
 
