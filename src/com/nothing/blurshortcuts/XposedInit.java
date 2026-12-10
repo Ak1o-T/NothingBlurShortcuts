@@ -4707,10 +4707,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         if (param.thisObject instanceof View) {
                             View mv = (View) param.thisObject;
-                            boolean closing = (param.args.length > 0 && param.args[0] instanceof Boolean && (Boolean) param.args[0]);
                             styleTaskMenuView(mv);
                             clearTaskCardDimForMenu(mv);
-                            syncTaskMenuRevealAnimator(mv, closing);
                         }
                     }
                 }); } catch (Throwable ignored) {}
@@ -5610,71 +5608,74 @@ public class XposedInit implements IXposedHookLoadPackage {
                         mPath.reset();
                         mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
 
-                        canvas.save();
-                        canvas.clipPath(mPath);
+                        int outerSave = canvas.save();
+                        try {
+                            canvas.clipPath(mPath);
 
-                        mTmpMatrix.reset();
-                        snapshotView.transformMatrixToGlobal(mTmpMatrix);
-                        host.transformMatrixToLocal(mTmpMatrix);
+                            mTmpMatrix.reset();
+                            snapshotView.transformMatrixToGlobal(mTmpMatrix);
+                            host.transformMatrixToLocal(mTmpMatrix);
 
-                        int saveCount = (combinedAlpha < 0.99f)
-                                ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha255)
-                                : canvas.save();
-                        canvas.concat(mTmpMatrix);
-                        canvas.scale(SNAPSHOT_BLUR_UPSCALE, SNAPSHOT_BLUR_UPSCALE);
-                        canvas.drawRenderNode(sharedNode);
-                        canvas.restoreToCount(saveCount);
+                            int saveCount = (combinedAlpha < 0.99f)
+                                    ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha255)
+                                    : canvas.save();
+                            canvas.concat(mTmpMatrix);
+                            canvas.scale(SNAPSHOT_BLUR_UPSCALE, SNAPSHOT_BLUR_UPSCALE);
+                            canvas.drawRenderNode(sharedNode);
+                            canvas.restoreToCount(saveCount);
 
-                        // 2. Authentic Nothing OS Lucent frosted tint
-                        int frostedColor = getFrostedBackdropColor(ctx, isDark);
-                        int tintA = Math.round(Color.alpha(frostedColor) * combinedAlpha);
-                        if (tintA > 0) {
-                            mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
-                            canvas.drawPath(mPath, mTintPaint);
-                        }
-
-                        // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen
-                        if (Build.VERSION.SDK_INT >= 33 && combinedAlpha > 0.01f && !sHunShaderInitFailed) {
-                            try {
-                                if (sHunFrostedShader == null) {
-                                    sHunFrostedShader = new RuntimeShader(HUN_FROSTED_AGSL);
-                                }
-                                if (mGlassPaint.getShader() != sHunFrostedShader) {
-                                    mGlassPaint.setShader((Shader) sHunFrostedShader);
-                                }
-                                RuntimeShader shader = (RuntimeShader) sHunFrostedShader;
-                                shader.setFloatUniform("uOrigin", (float) b.left, (float) b.top);
-                                shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, h));
-                                shader.setFloatUniform("uAlpha", combinedAlpha);
-                                shader.setFloatUniform("uIsDark", isDark ? 1.0f : 0.0f);
-                                canvas.drawPath(mPath, mGlassPaint);
-                            } catch (Throwable t) {
-                                sHunShaderInitFailed = true;
+                            // 2. Authentic Nothing OS Lucent frosted tint
+                            int frostedColor = getFrostedBackdropColor(ctx, isDark);
+                            int tintA = Math.round(Color.alpha(frostedColor) * combinedAlpha);
+                            if (tintA > 0) {
+                                mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
+                                canvas.drawPath(mPath, mTintPaint);
                             }
-                        }
 
-                        // 4. Directional specular glass border highlight
-                        if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
-                            mBorderGrad = new LinearGradient(
-                                    b.left, b.top, b.right, b.bottom,
-                                    isDark ? sRecentsBorderColorsDark : sRecentsBorderColorsLight,
-                                    sRecentsBorderStops, Shader.TileMode.CLAMP);
-                            mGradW = w;
-                            mGradH = h;
-                            mGradDark = isDark;
-                            mBorderPaint.setShader(mBorderGrad);
-                        }
-                        mBorderPaint.setAlpha(alpha255);
-                        mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * density));
-                        canvas.drawPath(mPath, mBorderPaint);
+                            // 3. AGSL Frosted Glass micro-grain & subtle top specular sheen
+                            if (Build.VERSION.SDK_INT >= 33 && combinedAlpha > 0.01f && !sHunShaderInitFailed) {
+                                try {
+                                    if (sHunFrostedShader == null) {
+                                        sHunFrostedShader = new RuntimeShader(HUN_FROSTED_AGSL);
+                                    }
+                                    if (mGlassPaint.getShader() != sHunFrostedShader) {
+                                        mGlassPaint.setShader((Shader) sHunFrostedShader);
+                                    }
+                                    RuntimeShader shader = (RuntimeShader) sHunFrostedShader;
+                                    shader.setFloatUniform("uOrigin", (float) b.left, (float) b.top);
+                                    shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, h));
+                                    shader.setFloatUniform("uAlpha", combinedAlpha);
+                                    shader.setFloatUniform("uIsDark", isDark ? 1.0f : 0.0f);
+                                    canvas.drawPath(mPath, mGlassPaint);
+                                } catch (Throwable t) {
+                                    sHunShaderInitFailed = true;
+                                }
+                            }
 
-                        if (mRipple != null) {
-                            try {
-                                mRipple.setBounds(b.left, b.top, b.right, b.bottom);
-                                mRipple.draw(canvas);
-                            } catch (Throwable ignored) {}
+                            // 4. Directional specular glass border highlight
+                            if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
+                                mBorderGrad = new LinearGradient(
+                                        b.left, b.top, b.right, b.bottom,
+                                        isDark ? sRecentsBorderColorsDark : sRecentsBorderColorsLight,
+                                        sRecentsBorderStops, Shader.TileMode.CLAMP);
+                                mGradW = w;
+                                mGradH = h;
+                                mGradDark = isDark;
+                                mBorderPaint.setShader(mBorderGrad);
+                            }
+                            mBorderPaint.setAlpha(alpha255);
+                            mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * density));
+                            canvas.drawPath(mPath, mBorderPaint);
+
+                            if (mRipple != null) {
+                                try {
+                                    mRipple.setBounds(b.left, b.top, b.right, b.bottom);
+                                    mRipple.draw(canvas);
+                                } catch (Throwable ignored) {}
+                            }
+                        } finally {
+                            canvas.restoreToCount(outerSave);
                         }
-                        canvas.restore();
                         drewInWindowBlur = true;
                         mLastUsedWindowBlur = false;
                         return;
