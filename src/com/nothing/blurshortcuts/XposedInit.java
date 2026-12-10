@@ -5383,7 +5383,8 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
 
         void prewarmWindowBlur(View host) {
-            if (host == null || mBlurDrawable != null || !isBlurEnabled()) return;
+            // Only ClearAllButton uses SurfaceFlinger BackgroundBlurDrawable
+            if (mKind != KIND_CLEAR_ALL || host == null || mBlurDrawable != null || !isBlurEnabled()) return;
             Context ctx = host.getContext();
             if (ctx == null) return;
             ensureBlurReflection(ctx.getClassLoader());
@@ -5638,24 +5639,84 @@ public class XposedInit implements IXposedHookLoadPackage {
                 } catch (Throwable ignored) {}
             }
 
-            // (B) SurfaceFlinger BackgroundBlurDrawable path (LiveTileView active card & ClearAllButton)
-            mLastUsedWindowBlur = true;
-            int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
-            int drawH = drawBot - b.top;
-            int winAlpha;
-            if (mKind == KIND_CLEAR_ALL) {
-                winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
-            } else {
-                // Compute live View alpha directly during draw() so Frame 0 NEVER gets stuck at stale pre-layout 0f
-                float liveViewAlpha = host.getAlpha();
-                winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * liveViewAlpha)));
+            // (B) Fallback when snapshotView is unavailable:
+            //   - ClearAllButton: Hardware SurfaceFlinger BackgroundBlurDrawable (live wallpaper blur + effAlpha auto-hide)
+            //   - Active LiveTileView (opened from an app): Pure native HWUI Nothing OS Lucent Frosted Glass
+            //     (zero SurfaceFlinger lag/pop-in, 100% 1:1 Outline/revealAnimator clipping from Frame 0!)
+            if (mKind != KIND_CLEAR_ALL) {
+                hideWindowBlur();
+                mLastUsedWindowBlur = false;
+                mRectF.set(b.left, b.top, b.right, b.bottom);
+                mPath.reset();
+                mPath.addRoundRect(mRectF, radius, radius, Path.Direction.CW);
+
+                canvas.save();
+                canvas.clipPath(mPath);
+
+                // Frosted translucent Lucent plate (matches blurred glass tone cleanly over live app)
+                int baseGlass = isDark ? 0xD21F1F23 : 0xD6F4F4F7;
+                int tintA = Math.round(Color.alpha(baseGlass) * combinedAlpha);
+                if (tintA > 0) {
+                    mTintPaint.setColor((baseGlass & 0x00FFFFFF) | (tintA << 24));
+                    canvas.drawPath(mPath, mTintPaint);
+                }
+
+                // AGSL Frosted Glass micro-grain & subtle top specular sheen
+                if (Build.VERSION.SDK_INT >= 33 && combinedAlpha > 0.01f && !sHunShaderInitFailed) {
+                    try {
+                        if (sHunFrostedShader == null) {
+                            sHunFrostedShader = new RuntimeShader(HUN_FROSTED_AGSL);
+                        }
+                        if (mGlassPaint.getShader() != sHunFrostedShader) {
+                            mGlassPaint.setShader((Shader) sHunFrostedShader);
+                        }
+                        RuntimeShader shader = (RuntimeShader) sHunFrostedShader;
+                        shader.setFloatUniform("uOrigin", (float) b.left, (float) b.top);
+                        shader.setFloatUniform("uSize", (float) Math.max(1, w), (float) Math.max(1, h));
+                        shader.setFloatUniform("uAlpha", combinedAlpha);
+                        shader.setFloatUniform("uIsDark", isDark ? 1.0f : 0.0f);
+                        canvas.drawPath(mPath, mGlassPaint);
+                    } catch (Throwable t) {
+                        sHunShaderInitFailed = true;
+                    }
+                }
+
+                // Directional specular glass border highlight
+                if (mBorderGrad == null || mGradW != w || mGradH != h || mGradDark != isDark) {
+                    mBorderGrad = new LinearGradient(
+                            b.left, b.top, b.right, b.bottom,
+                            isDark ? sRecentsBorderColorsDark : sRecentsBorderColorsLight,
+                            sRecentsBorderStops, Shader.TileMode.CLAMP);
+                    mGradW = w;
+                    mGradH = h;
+                    mGradDark = isDark;
+                    mBorderPaint.setShader(mBorderGrad);
+                }
+                mBorderPaint.setAlpha(alpha255);
+                mBorderPaint.setStrokeWidth(Math.max(1.5f, 1.05f * density));
+                canvas.drawPath(mPath, mBorderPaint);
+
+                if (mRipple != null) {
+                    try {
+                        mRipple.setBounds(b.left, b.top, b.right, b.bottom);
+                        mRipple.draw(canvas);
+                    } catch (Throwable ignored) {}
+                }
+                canvas.restore();
+                return;
             }
+
+            // (C) SurfaceFlinger BackgroundBlurDrawable path (ClearAllButton over live wallpaper)
+            mLastUsedWindowBlur = true;
+            int drawBot = b.bottom;
+            int drawH = drawBot - b.top;
+            int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
             if (drawH <= 2 || winAlpha <= 2) {
                 hideWindowBlur();
                 return;
             }
             float drawAlphaF = combinedAlpha;
-            float drawRadius = mIsPill ? (Math.min(w, drawH) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, drawH) / 2.0f);
+            float drawRadius = Math.min(w, drawH) / 2.0f;
 
             mRectF.set(b.left, b.top, b.right, drawBot);
             mPath.reset();
