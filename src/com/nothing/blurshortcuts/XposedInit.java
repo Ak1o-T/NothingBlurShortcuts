@@ -4527,6 +4527,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
             }
             // Also hook LauncherRecentsView.onFinishInflate to catch ClearAllButton right after XML inflation
+            // and onGestureAnimationEnd to switch LiveTileView -> TaskThumbnailView snapshot for bug-free 4x RenderNode blur
             try {
                 Class<?> rvCls = cl.loadClass("com.android.quickstep.views.RecentsView");
                 XposedBridge.hookAllMethods(rvCls, "onFinishInflate", new XC_MethodHook() {
@@ -4546,6 +4547,32 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 }
                             }
                         }
+                    }
+                });
+                XposedBridge.hookAllMethods(rvCls, "onGestureAnimationEnd", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (!(sPrefRecentsPill || sPrefRecentsMenu) || !(param.thisObject instanceof View)) return;
+                        final View rv = (View) param.thisObject;
+                        rv.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    XposedHelpers.callMethod(rv, "switchToScreenshot", new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            synchronized (sRecentsStyledViews) {
+                                                for (View v : sRecentsStyledViews) {
+                                                    if (v != null && v.isAttachedToWindow()) {
+                                                        v.invalidate();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                                } catch (Throwable ignored) {}
+                            }
+                        });
                     }
                 });
             } catch (Throwable ignored) {}
