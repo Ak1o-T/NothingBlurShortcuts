@@ -5045,8 +5045,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
 
                 if (rfd != null) {
-                    rfd.syncWindowBlurAlpha(effAlpha);
-                    if (effAlpha <= 0.01f) {
+                    if (rfd.isClearAllKind()) {
+                        rfd.syncWindowBlurAlpha(effAlpha);
+                        if (effAlpha <= 0.01f) {
+                            return true;
+                        }
+                    } else if (!target.isAttachedToWindow() || !target.isShown()) {
+                        rfd.hideWindowBlur();
                         return true;
                     }
                 } else if (effAlpha <= 0.01f) {
@@ -5279,6 +5284,33 @@ public class XposedInit implements IXposedHookLoadPackage {
         private int mIdLiveTile = -1;
         private static Field sChipBgRectField = null;
         private static boolean sChipBgRectChecked = false;
+        private static Field sThumbShaderField = null;
+        private static boolean sThumbShaderChecked = false;
+
+        private static boolean hasThumbnailShader(View snapshot) {
+            if (snapshot == null) return false;
+            if (!sThumbShaderChecked) {
+                sThumbShaderChecked = true;
+                try {
+                    Class<?> c = snapshot.getClass();
+                    while (c != null && c != Object.class && c != View.class) {
+                        try {
+                            Field f = c.getDeclaredField("thumbnailShader");
+                            f.setAccessible(true);
+                            sThumbShaderField = f;
+                            break;
+                        } catch (NoSuchFieldException ignored) {}
+                        c = c.getSuperclass();
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (sThumbShaderField != null) {
+                try {
+                    return sThumbShaderField.get(snapshot) != null;
+                } catch (Throwable ignored) {}
+            }
+            return false;
+        }
 
         private static Rect getChipBgRect(View host) {
             if (!sChipBgRectChecked) {
@@ -5379,6 +5411,10 @@ public class XposedInit implements IXposedHookLoadPackage {
             return mKind == KIND_PILL;
         }
 
+        boolean isClearAllKind() {
+            return mKind == KIND_CLEAR_ALL;
+        }
+
         void syncWindowBlurAlpha(float effAlpha) {
             mEffAlpha = effAlpha;
             if (mBlurDrawable == null) return;
@@ -5422,28 +5458,28 @@ public class XposedInit implements IXposedHookLoadPackage {
             if (mIdLiveTile <= 0) {
                 mIdLiveTile = ctx.getResources().getIdentifier("task_thumbnail_live_tile", "id", ctx.getPackageName());
             }
-            if (mIdLiveTile > 0) {
-                View liveTile = (mCachedLiveTileRef != null) ? mCachedLiveTileRef.get() : null;
-                if (liveTile == null || !liveTile.isAttachedToWindow()) {
-                    liveTile = tv.findViewById(mIdLiveTile);
-                    if (liveTile != null) mCachedLiveTileRef = new WeakReference<>(liveTile);
-                }
-                if (liveTile != null && liveTile.getVisibility() == View.VISIBLE) {
-                    return null;
-                }
-            }
             if (mIdSnapshot <= 0) return null;
             View snapshot = (mCachedSnapshotRef != null) ? mCachedSnapshotRef.get() : null;
             if (snapshot == null || !snapshot.isAttachedToWindow()) {
                 snapshot = tv.findViewById(mIdSnapshot);
                 if (snapshot != null) mCachedSnapshotRef = new WeakReference<>(snapshot);
             }
-            if (snapshot != null
-                    && snapshot.getVisibility() == View.VISIBLE
-                    && snapshot.getWidth() > 0 && snapshot.getHeight() > 0) {
-                return snapshot;
+            if (snapshot == null
+                    || snapshot.getVisibility() != View.VISIBLE
+                    || snapshot.getWidth() <= 0 || snapshot.getHeight() <= 0) {
+                return null;
             }
-            return null;
+            if (mIdLiveTile > 0) {
+                View liveTile = (mCachedLiveTileRef != null) ? mCachedLiveTileRef.get() : null;
+                if (liveTile == null || !liveTile.isAttachedToWindow()) {
+                    liveTile = tv.findViewById(mIdLiveTile);
+                    if (liveTile != null) mCachedLiveTileRef = new WeakReference<>(liveTile);
+                }
+                if (liveTile != null && liveTile.getVisibility() == View.VISIBLE && !hasThumbnailShader(snapshot)) {
+                    return null;
+                }
+            }
+            return snapshot;
         }
 
         private void hideWindowBlur() {
