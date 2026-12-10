@@ -1,6 +1,8 @@
 package com.nothing.blurshortcuts;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
@@ -27,38 +29,75 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 
 /**
- * Nothing OS–styled settings UI for toggling blur per system component.
- * Accessible both from the app launcher and from LSPosed Manager (MODULE_SETTINGS).
+ * Nothing OS–styled settings app with 2 bottom navigation tabs (Blur / Settings),
+ * full theme engine (System, Light, Dark [Standard/AMOLED], Material You [Standard/AMOLED]),
+ * and built-in localization for 10 popular languages.
  */
 public class SettingsActivity extends Activity {
 
+    private static final int TAB_BLUR = 0;
+    private static final int TAB_SETTINGS = 1;
+
     private SharedPreferences mPrefs;
     private boolean mWorldReadable = false;
-    private boolean mIsDark = false;
-    private boolean mIsRu = false;
     private float mDensity = 1f;
+    private int mCurrentTab = TAB_BLUR;
+    private String mLang = "en";
+    private ThemePalette mPal;
     private final Map<String, Switch> mSwitches = new LinkedHashMap<>();
     private boolean mSuppressListeners = false;
+
+    private static final class ThemePalette {
+        int bg;
+        int cardBg;
+        int cardBorder;
+        int navBg;
+        int navPillActive;
+        int navTextActive;
+        int navTextInactive;
+        int textPrimary;
+        int textSecondary;
+        int switchTrackOn;
+        int switchTrackOff;
+        int switchThumbOn;
+        int switchThumbOff;
+        int radioRingOff;
+        int accent;
+        int btnBg;
+        int ripple;
+        boolean isDark;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         mDensity = getResources().getDisplayMetrics().density;
-        int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        mIsDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
-        String lang = Locale.getDefault().getLanguage();
-        mIsRu = "ru".equalsIgnoreCase(lang) || "uk".equalsIgnoreCase(lang) || "be".equalsIgnoreCase(lang);
-
         boolean[] wr = new boolean[1];
         mPrefs = BlurPrefs.openPrefs(this, wr);
         mWorldReadable = wr[0];
 
-        setContentView(buildContentView());
+        if (savedInstanceState != null) {
+            mCurrentTab = savedInstanceState.getInt("tab", TAB_BLUR);
+        }
+
+        rebuildUi();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("tab", mCurrentTab);
+    }
+
+    private void rebuildUi() {
+        mLang = AppStrings.resolveLang(mPrefs.getString(BlurPrefs.KEY_APP_LANGUAGE, BlurPrefs.LANG_SYSTEM));
+        mPal = computePalette();
+        mSwitches.clear();
+        setContentView(buildRootView());
         setupWindowColors();
     }
 
@@ -66,55 +105,327 @@ public class SettingsActivity extends Activity {
         return Math.round(v * mDensity);
     }
 
-    private String t(String ru, String en) {
-        return mIsRu ? ru : en;
+    private String s(String key) {
+        return AppStrings.get(mLang, key);
+    }
+
+    private int getSysColor(int resId, int fallback) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                return getColor(resId);
+            } catch (Throwable ignored) {}
+        }
+        return fallback;
+    }
+
+    private ThemePalette computePalette() {
+        ThemePalette p = new ThemePalette();
+        String theme = mPrefs.getString(BlurPrefs.KEY_APP_THEME, BlurPrefs.THEME_SYSTEM);
+        boolean darkAmoled = mPrefs.getBoolean(BlurPrefs.KEY_DARK_AMOLED, false);
+        boolean matAmoled = mPrefs.getBoolean(BlurPrefs.KEY_MATERIAL_AMOLED, false);
+        int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        boolean sysDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
+
+        if (BlurPrefs.THEME_MATERIAL.equals(theme)) {
+            boolean useDark = matAmoled || sysDark;
+            p.isDark = useDark;
+            if (useDark) {
+                int accent = getSysColor(android.R.color.system_accent1_200, 0xFFA8C7FA);
+                int onAccent = getSysColor(android.R.color.system_accent1_800, 0xFF062E6F);
+                int neut900 = getSysColor(android.R.color.system_neutral1_900, 0xFF1A1C1E);
+                int neut800 = getSysColor(android.R.color.system_neutral1_800, 0xFF2B2E33);
+                int neut200 = getSysColor(android.R.color.system_neutral1_200, 0xFFE2E2E6);
+                int neut400 = getSysColor(android.R.color.system_neutral2_300, 0xFFA5AAB2);
+
+                p.bg = matAmoled ? 0xFF000000 : neut900;
+                p.cardBg = matAmoled ? blend(0xFF000000, neut800, 0.42f) : blend(neut900, neut800, 0.55f);
+                p.cardBorder = matAmoled ? 0x26FFFFFF : 0x1EFFFFFF;
+                p.navBg = matAmoled ? 0xFF09090B : blend(neut900, neut800, 0.35f);
+                p.navPillActive = accent;
+                p.navTextActive = onAccent;
+                p.navTextInactive = neut400;
+                p.textPrimary = neut200;
+                p.textSecondary = neut400;
+                p.accent = accent;
+                p.switchTrackOn = accent;
+                p.switchTrackOff = 0xFF3A3D42;
+                p.switchThumbOn = onAccent;
+                p.switchThumbOff = 0xFFC4C7CE;
+                p.radioRingOff = 0xFF636870;
+                p.btnBg = matAmoled ? blend(0xFF000000, neut800, 0.55f) : neut800;
+                p.ripple = 0x22FFFFFF;
+            } else {
+                int accent = getSysColor(android.R.color.system_accent1_600, 0xFF0B57D0);
+                int neut10 = getSysColor(android.R.color.system_neutral1_10, 0xFFFCFCFF);
+                int neut50 = getSysColor(android.R.color.system_neutral1_50, 0xFFF0F2F7);
+                int neut100 = getSysColor(android.R.color.system_neutral2_100, 0xFFE3E7EE);
+                int neut900 = getSysColor(android.R.color.system_neutral1_900, 0xFF1A1C1E);
+                int neut600 = getSysColor(android.R.color.system_neutral2_600, 0xFF5D636B);
+
+                p.bg = neut50;
+                p.cardBg = neut10;
+                p.cardBorder = 0x16000000;
+                p.navBg = neut10;
+                p.navPillActive = accent;
+                p.navTextActive = 0xFFFFFFFF;
+                p.navTextInactive = neut600;
+                p.textPrimary = neut900;
+                p.textSecondary = neut600;
+                p.accent = accent;
+                p.switchTrackOn = accent;
+                p.switchTrackOff = 0xFFCACFD8;
+                p.switchThumbOn = 0xFFFFFFFF;
+                p.switchThumbOff = 0xFFFFFFFF;
+                p.radioRingOff = 0xFF9EA4AE;
+                p.btnBg = neut100;
+                p.ripple = 0x16000000;
+            }
+            return p;
+        }
+
+        boolean useDark;
+        if (BlurPrefs.THEME_LIGHT.equals(theme)) {
+            useDark = false;
+        } else if (BlurPrefs.THEME_DARK.equals(theme)) {
+            useDark = true;
+        } else {
+            useDark = sysDark;
+        }
+        boolean isAmoled = BlurPrefs.THEME_DARK.equals(theme) && darkAmoled;
+
+        p.isDark = useDark;
+        if (useDark) {
+            p.bg = isAmoled ? 0xFF000000 : 0xFF121215;
+            p.cardBg = isAmoled ? 0xFF0E0E11 : 0xFF1C1C21;
+            p.cardBorder = isAmoled ? 0x26FFFFFF : 0x1DFFFFFF;
+            p.navBg = isAmoled ? 0xFF08080A : 0xFF18181C;
+            p.navPillActive = 0xFFF5F5F7;
+            p.navTextActive = 0xFF0A0A0C;
+            p.navTextInactive = 0xFF9A9AA2;
+            p.textPrimary = 0xFFF5F5F7;
+            p.textSecondary = 0xFF9A9AA2;
+            p.accent = 0xFFF5F5F7;
+            p.switchTrackOn = 0xFFF5F5F7;
+            p.switchTrackOff = 0xFF35353C;
+            p.switchThumbOn = 0xFF0A0A0C;
+            p.switchThumbOff = 0xFFB8B8C0;
+            p.radioRingOff = 0xFF5A5A64;
+            p.btnBg = isAmoled ? 0xFF16161A : 0xFF25252B;
+            p.ripple = 0x20FFFFFF;
+        } else {
+            p.bg = 0xFFF4F4F6;
+            p.cardBg = 0xFFFFFFFF;
+            p.cardBorder = 0x16000000;
+            p.navBg = 0xFFFFFFFF;
+            p.navPillActive = 0xFF111114;
+            p.navTextActive = 0xFFFFFFFF;
+            p.navTextInactive = 0xFF64646E;
+            p.textPrimary = 0xFF111114;
+            p.textSecondary = 0xFF64646E;
+            p.accent = 0xFF111114;
+            p.switchTrackOn = 0xFF111114;
+            p.switchTrackOff = 0xFFCFCFD6;
+            p.switchThumbOn = 0xFFFFFFFF;
+            p.switchThumbOff = 0xFFFFFFFF;
+            p.radioRingOff = 0xFF9E9EA8;
+            p.btnBg = 0xFFE8E8EE;
+            p.ripple = 0x14000000;
+        }
+        return p;
+    }
+
+    private static int blend(int c1, int c2, float ratio) {
+        float inv = 1f - ratio;
+        int r = Math.round(Color.red(c1) * inv + Color.red(c2) * ratio);
+        int g = Math.round(Color.green(c1) * inv + Color.green(c2) * ratio);
+        int b = Math.round(Color.blue(c1) * inv + Color.blue(c2) * ratio);
+        return Color.rgb(r, g, b);
     }
 
     private void setupWindowColors() {
         Window w = getWindow();
-        int bgColor = mIsDark ? 0xFF0A0A0A : 0xFFF4F4F6;
-        w.setStatusBarColor(bgColor);
-        w.setNavigationBarColor(bgColor);
+        w.setStatusBarColor(mPal.bg);
+        w.setNavigationBarColor(mPal.navBg);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController ctrl = w.getInsetsController();
             if (ctrl != null) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(mIsDark ? 0 : mask, mask);
+                ctrl.setSystemBarsAppearance(mPal.isDark ? 0 : mask, mask);
             }
         }
     }
 
-    private View buildContentView() {
-        int bgColor = mIsDark ? 0xFF0A0A0A : 0xFFF4F4F6;
-        int cardBg = mIsDark ? 0xFF161618 : 0xFFFFFFFF;
-        int cardBorder = mIsDark ? 0x22FFFFFF : 0x16000000;
-        int textPrimary = mIsDark ? 0xFFF5F5F7 : 0xFF111114;
-        int textSecondary = mIsDark ? 0xFF9A9AA2 : 0xFF64646E;
-        int accentRed = 0xFFD71921; // Signature Nothing OS Red
+    private View buildRootView() {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(mPal.bg);
+        outer.setFitsSystemWindows(true);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(bgColor);
-        scroll.setFitsSystemWindows(true);
         scroll.setVerticalScrollBarEnabled(false);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(22), dp(18), dp(36));
-        scroll.addView(root, new ScrollView.LayoutParams(
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(20), dp(18), dp(28));
+        scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1. Header Card
+        if (mCurrentTab == TAB_BLUR) {
+            buildBlurTab(content);
+        } else {
+            buildSettingsTab(content);
+        }
+
+        outer.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Bottom Navigation Bar
+        outer.addView(buildBottomNav(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return outer;
+    }
+
+    private View buildBottomNav() {
+        LinearLayout navContainer = new LinearLayout(this);
+        navContainer.setOrientation(LinearLayout.VERTICAL);
+        navContainer.setBackgroundColor(mPal.navBg);
+
+        View topBorder = new View(this);
+        topBorder.setBackgroundColor(mPal.cardBorder);
+        navContainer.addView(topBorder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.75f))));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER);
+        bar.setPadding(dp(18), dp(10), dp(18), dp(12));
+
+        bar.addView(createNavTab(TAB_BLUR, s("tab_blur")),
+                createTabLp(true));
+        bar.addView(createNavTab(TAB_SETTINGS, s("tab_settings")),
+                createTabLp(false));
+
+        navContainer.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return navContainer;
+    }
+
+    private LinearLayout.LayoutParams createTabLp(boolean isFirst) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        if (isFirst) {
+            lp.setMarginEnd(dp(6));
+        } else {
+            lp.setMarginStart(dp(6));
+        }
+        return lp;
+    }
+
+    private TextView createNavTab(final int tabIndex, String label) {
+        boolean active = (mCurrentTab == tabIndex);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTypeface(active ? Typeface.create("sans-serif-medium", Typeface.BOLD)
+                : Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tv.setTextColor(active ? mPal.navTextActive : mPal.navTextInactive);
+        GradientDrawable bg = makeRoundedBg(active ? mPal.navPillActive : Color.TRANSPARENT, 0, dp(999));
+        tv.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), bg, null));
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (mCurrentTab != tabIndex) {
+                    mCurrentTab = tabIndex;
+                    rebuildUi();
+                }
+            }
+        });
+        return tv;
+    }
+
+    // ==================== TAB 0: BLUR CONTROLS ====================
+
+    private void buildBlurTab(LinearLayout root) {
+        root.addView(buildHeaderCard(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Lockscreen
+        addSectionTitle(root, s("sec_lockscreen"));
+        LinearLayout lsCard = createCard();
+        addBlurToggleRow(lsCard, BlurPrefs.KEY_LOCKSCREEN_SHORTCUTS, s("ls_shortcuts_t"), s("ls_shortcuts_s"));
+        addDivider(lsCard);
+        addBlurToggleRow(lsCard, BlurPrefs.KEY_LOCKSCREEN_NOTIFICATIONS, s("ls_notifs_t"), s("ls_notifs_s"));
+        root.addView(lsCard);
+
+        // Floating Overlays
+        addSectionTitle(root, s("sec_floating"));
+        LinearLayout sysCard = createCard();
+        addBlurToggleRow(sysCard, BlurPrefs.KEY_HUN_BLUR, s("hun_t"), s("hun_s"));
+        addDivider(sysCard);
+        addBlurToggleRow(sysCard, BlurPrefs.KEY_VOLUME_BLUR, s("vol_t"), s("vol_s"));
+        root.addView(sysCard);
+
+        // Recents
+        addSectionTitle(root, s("sec_recents"));
+        LinearLayout recCard = createCard();
+        addBlurToggleRow(recCard, BlurPrefs.KEY_RECENTS_PILL, s("rec_pill_t"), s("rec_pill_s"));
+        addDivider(recCard);
+        addBlurToggleRow(recCard, BlurPrefs.KEY_RECENTS_MENU, s("rec_menu_t"), s("rec_menu_s"));
+        addDivider(recCard);
+        addBlurToggleRow(recCard, BlurPrefs.KEY_RECENTS_CLEAR_ALL, s("rec_clear_t"), s("rec_clear_s"));
+        addDivider(recCard);
+        addBlurToggleRow(recCard, BlurPrefs.KEY_RECENTS_NO_MENU_DIM, s("rec_nodim_t"), s("rec_nodim_s"));
+        root.addView(recCard);
+
+        // Enable All / Disable All
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams btnRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnRowLp.topMargin = dp(18);
+
+        TextView enableAllBtn = createPillButton(s("btn_enable_all"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { setAllEnabled(true); }
+        });
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        b1Lp.setMarginEnd(dp(8));
+        btnRow.addView(enableAllBtn, b1Lp);
+
+        TextView disableAllBtn = createPillButton(s("btn_disable_all"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { setAllEnabled(false); }
+        });
+        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        b2Lp.setMarginStart(dp(8));
+        btnRow.addView(disableAllBtn, b2Lp);
+
+        root.addView(btnRow, btnRowLp);
+
+        TextView hint = new TextView(this);
+        hint.setText(s("hint_live"));
+        hint.setTextColor(mPal.textSecondary);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hint.setLineSpacing(dp(3), 1f);
+        hint.setPadding(dp(6), dp(14), dp(6), dp(4));
+        root.addView(hint);
+    }
+
+    private View buildHeaderCard() {
+        int accentRed = 0xFFD71921;
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(18), dp(18), dp(18), dp(18));
-        header.setBackground(makeRoundedBg(cardBg, cardBorder, dp(24)));
+        header.setBackground(makeRoundedBg(mPal.cardBg, mPal.cardBorder, dp(24)));
 
         ImageView icon = new ImageView(this);
         int iconRes = getResources().getIdentifier("ic_launcher", "drawable", getPackageName());
         if (iconRes != 0) icon.setImageResource(iconRes);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(50), dp(50));
         iconLp.setMarginEnd(dp(14));
         header.addView(icon, iconLp);
 
@@ -123,16 +434,10 @@ public class SettingsActivity extends Activity {
 
         TextView appTitle = new TextView(this);
         appTitle.setText("NothingBlurShortcuts");
-        appTitle.setTextColor(textPrimary);
-        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        appTitle.setTextColor(mPal.textPrimary);
+        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
         appTitle.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(appTitle);
-
-        String verName = "1.3.0";
-        try {
-            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            if (pi != null && pi.versionName != null) verName = pi.versionName;
-        } catch (Throwable ignored) {}
 
         LinearLayout badgeRow = new LinearLayout(this);
         badgeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -142,23 +447,21 @@ public class SettingsActivity extends Activity {
         badgeRowLp.topMargin = dp(6);
 
         TextView statusBadge = new TextView(this);
-        statusBadge.setText(mWorldReadable
-                ? t("● LSPOSED АКТИВЕН", "● LSPOSED ACTIVE")
-                : t("● НЕ АКТИВИРОВАН В LSPOSED", "● INACTIVE IN LSPOSED"));
+        statusBadge.setText(mWorldReadable ? s("status_active") : s("status_inactive"));
         statusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         statusBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        statusBadge.setTextColor(mWorldReadable ? (mIsDark ? 0xFF6CE59A : 0xFF15803D) : accentRed);
+        statusBadge.setTextColor(mWorldReadable ? (mPal.isDark ? 0xFF6CE59A : 0xFF15803D) : accentRed);
         statusBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
         statusBadge.setBackground(makeRoundedBg(
-                mWorldReadable ? (mIsDark ? 0x2234D399 : 0x1A16A34A) : 0x22D71921,
+                mWorldReadable ? (mPal.isDark ? 0x2234D399 : 0x1A16A34A) : 0x22D71921,
                 0, dp(999)));
         badgeRow.addView(statusBadge);
 
         TextView verBadge = new TextView(this);
-        verBadge.setText("v" + verName);
+        verBadge.setText("v" + getVersionName());
         verBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         verBadge.setTypeface(Typeface.MONOSPACE);
-        verBadge.setTextColor(textSecondary);
+        verBadge.setTextColor(mPal.textSecondary);
         verBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
         LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -168,139 +471,294 @@ public class SettingsActivity extends Activity {
         titleCol.addView(badgeRow, badgeRowLp);
         header.addView(titleCol, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        root.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // 2. Lockscreen Section
-        addSectionTitle(root, t("ЭКРАН БЛОКИРОВКИ", "LOCKSCREEN"), textSecondary);
-        LinearLayout lsCard = createCard(cardBg, cardBorder);
-        addToggleRow(lsCard, BlurPrefs.KEY_LOCKSCREEN_SHORTCUTS,
-                t("Ярлыки экрана блокировки", "Lockscreen shortcuts"),
-                t("Левая и правая кнопки внизу экрана блокировки", "Bottom-left and bottom-right lockscreen buttons"),
-                textPrimary, textSecondary, false);
-        addDivider(lsCard, cardBorder);
-        addToggleRow(lsCard, BlurPrefs.KEY_LOCKSCREEN_NOTIFICATIONS,
-                t("Уведомления на экране блокировки", "Lockscreen notifications"),
-                t("Динамический блюр обоев на карточках (шторка остаётся стоковой)", "Dynamic wallpaper blur on lockscreen cards (shade stays stock)"),
-                textPrimary, textSecondary, true);
-        root.addView(lsCard);
-
-        // 3. SystemUI Popups Section
-        addSectionTitle(root, t("ВСПЛЫВАЮЩИЕ ЭЛЕМЕНТЫ", "FLOATING OVERLAYS"), textSecondary);
-        LinearLayout sysCard = createCard(cardBg, cardBorder);
-        addToggleRow(sysCard, BlurPrefs.KEY_HUN_BLUR,
-                t("Всплывающие уведомления (HUN)", "Heads-Up notifications (HUN)"),
-                t("Живой блюр и 1:1 анимация раскрытия/скрытия", "Live frosted blur with 1:1 expand/shrink animation"),
-                textPrimary, textSecondary, false);
-        addDivider(sysCard, cardBorder);
-        addToggleRow(sysCard, BlurPrefs.KEY_VOLUME_BLUR,
-                t("Панель громкости", "Volume panel"),
-                t("Живой блюр на регуляторе громкости по кнопкам", "Live frosted blur on the volume slider panel"),
-                textPrimary, textSecondary, true);
-        root.addView(sysCard);
-
-        // 4. Recents / Nothing Launcher Section
-        addSectionTitle(root, t("НЕДАВНИЕ ПРИЛОЖЕНИЯ (LAUNCHER)", "RECENTS (NOTHING LAUNCHER)"), textSecondary);
-        LinearLayout recCard = createCard(cardBg, cardBorder);
-        addToggleRow(recCard, BlurPrefs.KEY_RECENTS_PILL,
-                t("Верхняя таблетка приложения", "Top app pill"),
-                t("Живой блюр контента карточки под названием приложения", "Live blur of the app preview behind the top pill"),
-                textPrimary, textSecondary, false);
-        addDivider(recCard, cardBorder);
-        addToggleRow(recCard, BlurPrefs.KEY_RECENTS_MENU,
-                t("Выпадающее меню приложения", "App dropdown menu"),
-                t("Живой блюр меню (О приложении, Разделить экран и т.д.)", "Live blur for the dropdown action menu"),
-                textPrimary, textSecondary, false);
-        addDivider(recCard, cardBorder);
-        addToggleRow(recCard, BlurPrefs.KEY_RECENTS_CLEAR_ALL,
-                t("Кнопка «Очистить все»", "«Clear all» button"),
-                t("Живой блюр обоев на таблетке «Очистить все»", "Live wallpaper blur on the Clear All pill"),
-                textPrimary, textSecondary, false);
-        addDivider(recCard, cardBorder);
-        addToggleRow(recCard, BlurPrefs.KEY_RECENTS_NO_MENU_DIM,
-                t("Без затемнения при открытии меню", "No dimming when menu opens"),
-                t("Оставлять карточку яркой при открытии меню из таблетки", "Keep the app card bright when opening the dropdown menu"),
-                textPrimary, textSecondary, true);
-        root.addView(recCard);
-
-        // 5. Actions Row (Enable All / Disable All)
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams btnRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        btnRowLp.topMargin = dp(20);
-
-        TextView enableAllBtn = createPillButton(
-                t("Включить всё", "Enable all"),
-                mIsDark ? 0xFF1F1F23 : 0xFFE8E8EE,
-                textPrimary,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        setAllEnabled(true);
-                    }
-                });
-        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        b1Lp.setMarginEnd(dp(8));
-        btnRow.addView(enableAllBtn, b1Lp);
-
-        TextView disableAllBtn = createPillButton(
-                t("Выключить всё", "Disable all"),
-                mIsDark ? 0xFF1F1F23 : 0xFFE8E8EE,
-                textPrimary,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        setAllEnabled(false);
-                    }
-                });
-        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        b2Lp.setMarginStart(dp(8));
-        btnRow.addView(disableAllBtn, b2Lp);
-
-        root.addView(btnRow, btnRowLp);
-
-        // 6. Footer Hint
-        TextView hint = new TextView(this);
-        hint.setText(t(
-                "Изменения применяются мгновенно без перезагрузки. Для обновления уже открытых карточек недавних приложений просто закройте и снова откройте экран недавних.",
-                "Changes apply immediately without rebooting. For already-cached Recents cards, simply close and reopen Recents."));
-        hint.setTextColor(textSecondary);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        hint.setLineSpacing(dp(3), 1f);
-        hint.setPadding(dp(6), dp(16), dp(6), dp(8));
-        root.addView(hint);
-
-        return scroll;
+        return header;
     }
 
-    private void addSectionTitle(LinearLayout parent, String title, int color) {
+    // ==================== TAB 1: APP SETTINGS (THEME & LANGUAGE) ====================
+
+    private void buildSettingsTab(LinearLayout root) {
+        String curTheme = mPrefs.getString(BlurPrefs.KEY_APP_THEME, BlurPrefs.THEME_SYSTEM);
+
+        // 1. Theme section
+        addSectionTitle(root, s("sec_theme"));
+        LinearLayout themeCard = createCard();
+
+        addThemeRadioRow(themeCard, BlurPrefs.THEME_SYSTEM, s("theme_system"), s("theme_system_s"), curTheme);
+        addDivider(themeCard);
+        addThemeRadioRow(themeCard, BlurPrefs.THEME_LIGHT, s("theme_light"), s("theme_light_s"), curTheme);
+        addDivider(themeCard);
+        addThemeRadioRow(themeCard, BlurPrefs.THEME_DARK, s("theme_dark"), s("theme_dark_s"), curTheme);
+        if (BlurPrefs.THEME_DARK.equals(curTheme)) {
+            addDivider(themeCard);
+            addAppSwitchRow(themeCard, BlurPrefs.KEY_DARK_AMOLED, false, s("amoled_mode_t"), s("amoled_mode_s"));
+        }
+        addDivider(themeCard);
+        addThemeRadioRow(themeCard, BlurPrefs.THEME_MATERIAL, s("theme_material"), s("theme_material_s"), curTheme);
+        if (BlurPrefs.THEME_MATERIAL.equals(curTheme)) {
+            addDivider(themeCard);
+            addAppSwitchRow(themeCard, BlurPrefs.KEY_MATERIAL_AMOLED, false, s("mat_amoled_t"), s("mat_amoled_s"));
+        }
+        root.addView(themeCard);
+
+        // 2. Language section
+        addSectionTitle(root, s("sec_language"));
+        LinearLayout langCard = createCard();
+        String curLangPref = mPrefs.getString(BlurPrefs.KEY_APP_LANGUAGE, BlurPrefs.LANG_SYSTEM);
+        String curLangLabel = AppStrings.displayNameForCode(mLang, curLangPref);
+        addClickableRow(langCard, s("lang_row_t"), curLangLabel, "›", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLanguageDialog();
+            }
+        });
+        root.addView(langCard);
+
+        // 3. About section
+        addSectionTitle(root, s("sec_about"));
+        LinearLayout aboutCard = createCard();
+        LinearLayout aboutRow = new LinearLayout(this);
+        aboutRow.setOrientation(LinearLayout.VERTICAL);
+        aboutRow.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        TextView nameTv = new TextView(this);
+        nameTv.setText("NothingBlurShortcuts  v" + getVersionName());
+        nameTv.setTextColor(mPal.textPrimary);
+        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        aboutRow.addView(nameTv);
+
+        TextView descTv = new TextView(this);
+        descTv.setText(s("about_desc"));
+        descTv.setTextColor(mPal.textSecondary);
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(4);
+        aboutRow.addView(descTv, dlp);
+
+        aboutCard.addView(aboutRow);
+        root.addView(aboutCard);
+    }
+
+    private void addThemeRadioRow(LinearLayout card, final String themeKey, String title, String subtitle, String curTheme) {
+        boolean selected = themeKey.equals(curTheme);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(18), dp(14), dp(18), dp(14));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), null, null));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(mPal.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textCol.addView(titleView);
+
+        TextView subView = new TextView(this);
+        subView.setText(subtitle);
+        subView.setTextColor(mPal.textSecondary);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        textCol.addView(subView, subLp);
+
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colLp.setMarginEnd(dp(12));
+        row.addView(textCol, colLp);
+
+        // Custom crisp radio indicator
+        LinearLayout radioOuter = new LinearLayout(this);
+        radioOuter.setGravity(Gravity.CENTER);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(Color.TRANSPARENT);
+        ring.setStroke(dp(2), selected ? mPal.accent : mPal.radioRingOff);
+        radioOuter.setBackground(ring);
+
+        if (selected) {
+            View dot = new View(this);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(mPal.accent);
+            dot.setBackground(dotBg);
+            radioOuter.addView(dot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        }
+        row.addView(radioOuter, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mPrefs.edit().putString(BlurPrefs.KEY_APP_THEME, themeKey).commit();
+                rebuildUi();
+            }
+        });
+        card.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addAppSwitchRow(LinearLayout card, final String key, boolean defVal, String title, String subtitle) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(30), dp(13), dp(16), dp(13));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), null, null));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(mPal.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textCol.addView(titleView);
+
+        TextView subView = new TextView(this);
+        subView.setText(subtitle);
+        subView.setTextColor(mPal.textSecondary);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        textCol.addView(subView, subLp);
+
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colLp.setMarginEnd(dp(12));
+        row.addView(textCol, colLp);
+
+        final Switch sw = new Switch(this);
+        sw.setChecked(mPrefs.getBoolean(key, defVal));
+        styleSwitch(sw);
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                mPrefs.edit().putBoolean(key, isChecked).commit();
+                rebuildUi();
+            }
+        });
+        row.addView(sw);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { sw.toggle(); }
+        });
+        card.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addClickableRow(LinearLayout card, String title, String subtitle, String chevron, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(18), dp(15), dp(18), dp(15));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), null, null));
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(mPal.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        textCol.addView(titleView);
+
+        TextView subView = new TextView(this);
+        subView.setText(subtitle);
+        subView.setTextColor(mPal.textSecondary);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        textCol.addView(subView, subLp);
+
+        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView arrow = new TextView(this);
+        arrow.setText(chevron);
+        arrow.setTextColor(mPal.textSecondary);
+        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        row.addView(arrow);
+
+        row.setOnClickListener(click);
+        card.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void showLanguageDialog() {
+        String curCode = mPrefs.getString(BlurPrefs.KEY_APP_LANGUAGE, BlurPrefs.LANG_SYSTEM);
+        int checkedIndex = 0;
+        String[] labels = new String[AppStrings.LANG_CODES.length];
+        for (int i = 0; i < AppStrings.LANG_CODES.length; i++) {
+            String code = AppStrings.LANG_CODES[i];
+            labels[i] = AppStrings.displayNameForCode(mLang, code);
+            if (code.equals(curCode)) checkedIndex = i;
+        }
+        int dialogTheme = mPal.isDark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        new AlertDialog.Builder(this, dialogTheme)
+                .setTitle(s("lang_dialog_title"))
+                .setSingleChoiceItems(labels, checkedIndex, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which >= 0 && which < AppStrings.LANG_CODES.length) {
+                            mPrefs.edit().putString(BlurPrefs.KEY_APP_LANGUAGE, AppStrings.LANG_CODES[which]).commit();
+                            dialog.dismiss();
+                            rebuildUi();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    // ==================== SHARED UI HELPERS ====================
+
+    private String getVersionName() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (pi != null && pi.versionName != null) return pi.versionName;
+        } catch (Throwable ignored) {}
+        return "1.3.0";
+    }
+
+    private void addSectionTitle(LinearLayout parent, String title) {
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextColor(color);
+        tv.setTextColor(mPal.textSecondary);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         tv.setLetterSpacing(0.08f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(20);
+        lp.topMargin = dp(18);
         lp.bottomMargin = dp(8);
         lp.leftMargin = dp(8);
         parent.addView(tv, lp);
     }
 
-    private LinearLayout createCard(int bgColor, int borderColor) {
+    private LinearLayout createCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRoundedBg(bgColor, borderColor, dp(22)));
+        card.setBackground(makeRoundedBg(mPal.cardBg, mPal.cardBorder, dp(22)));
         card.setClipToOutline(true);
         return card;
     }
 
-    private void addDivider(LinearLayout card, int color) {
+    private void addDivider(LinearLayout card) {
         View div = new View(this);
-        div.setBackgroundColor(color);
+        div.setBackgroundColor(mPal.cardBorder);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.75f)));
         lp.leftMargin = dp(18);
@@ -308,38 +766,35 @@ public class SettingsActivity extends Activity {
         card.addView(div, lp);
     }
 
-    private void addToggleRow(LinearLayout card, final String key, String title, String subtitle,
-                              int textPrimary, int textSecondary, boolean isLast) {
+    private void addBlurToggleRow(LinearLayout card, final String key, String title, String subtitle) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(18), dp(15), dp(16), dp(15));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(mIsDark ? 0x1AFFFFFF : 0x12000000), null, null));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), null, null));
 
         LinearLayout textCol = new LinearLayout(this);
         textCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView titleView = new TextView(this);
         titleView.setText(title);
-        titleView.setTextColor(textPrimary);
+        titleView.setTextColor(mPal.textPrimary);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         textCol.addView(titleView);
 
         TextView subView = new TextView(this);
         subView.setText(subtitle);
-        subView.setTextColor(textSecondary);
+        subView.setTextColor(mPal.textSecondary);
         subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(2);
         textCol.addView(subView, subLp);
 
-        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         colLp.setMarginEnd(dp(12));
         row.addView(textCol, colLp);
 
@@ -359,9 +814,7 @@ public class SettingsActivity extends Activity {
 
         row.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(View v) {
-                sw.toggle();
-            }
+            public void onClick(View v) { sw.toggle(); }
         });
 
         card.addView(row, new LinearLayout.LayoutParams(
@@ -369,21 +822,16 @@ public class SettingsActivity extends Activity {
     }
 
     private void styleSwitch(Switch sw) {
-        int thumbOn = mIsDark ? 0xFF0A0A0A : 0xFFFFFFFF;
-        int thumbOff = mIsDark ? 0xFFB0B0B8 : 0xFFFFFFFF;
-        int trackOn = mIsDark ? 0xFFF5F5F7 : 0xFF111114;
-        int trackOff = mIsDark ? 0xFF333338 : 0xFFCFCFD6;
-
         GradientDrawable onTrack = new GradientDrawable();
         onTrack.setShape(GradientDrawable.RECTANGLE);
         onTrack.setCornerRadius(dp(999));
-        onTrack.setColor(trackOn);
+        onTrack.setColor(mPal.switchTrackOn);
         onTrack.setSize(dp(48), dp(28));
 
         GradientDrawable offTrack = new GradientDrawable();
         offTrack.setShape(GradientDrawable.RECTANGLE);
         offTrack.setCornerRadius(dp(999));
-        offTrack.setColor(trackOff);
+        offTrack.setColor(mPal.switchTrackOff);
         offTrack.setSize(dp(48), dp(28));
 
         StateListDrawable track = new StateListDrawable();
@@ -393,13 +841,13 @@ public class SettingsActivity extends Activity {
 
         GradientDrawable onThumb = new GradientDrawable();
         onThumb.setShape(GradientDrawable.OVAL);
-        onThumb.setColor(thumbOn);
+        onThumb.setColor(mPal.switchThumbOn);
         onThumb.setStroke(dp(3), Color.TRANSPARENT);
         onThumb.setSize(dp(26), dp(26));
 
         GradientDrawable offThumb = new GradientDrawable();
         offThumb.setShape(GradientDrawable.OVAL);
-        offThumb.setColor(thumbOff);
+        offThumb.setColor(mPal.switchThumbOff);
         offThumb.setStroke(dp(3), Color.TRANSPARENT);
         offThumb.setSize(dp(26), dp(26));
 
@@ -410,18 +858,17 @@ public class SettingsActivity extends Activity {
         sw.setShowText(false);
     }
 
-    private TextView createPillButton(String label, int bgColor, int textColor, View.OnClickListener click) {
+    private TextView createPillButton(String label, View.OnClickListener click) {
         TextView btn = new TextView(this);
         btn.setText(label);
-        btn.setTextColor(textColor);
+        btn.setTextColor(mPal.textPrimary);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         btn.setGravity(Gravity.CENTER);
         btn.setClickable(true);
         btn.setFocusable(true);
-        GradientDrawable bg = makeRoundedBg(bgColor, 0, dp(999));
-        btn.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(mIsDark ? 0x26FFFFFF : 0x1A000000), bg, null));
+        GradientDrawable bg = makeRoundedBg(mPal.btnBg, 0, dp(999));
+        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), bg, null));
         btn.setOnClickListener(click);
         return btn;
     }
@@ -436,10 +883,7 @@ public class SettingsActivity extends Activity {
         ed.commit();
         mSuppressListeners = false;
         BlurPrefs.broadcastAll(this, mPrefs);
-        Toast.makeText(this,
-                enabled ? t("Весь блюр включён", "All blur enabled")
-                        : t("Весь блюр выключен", "All blur disabled"),
-                Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, enabled ? s("toast_all_on") : s("toast_all_off"), Toast.LENGTH_SHORT).show();
     }
 
     private GradientDrawable makeRoundedBg(int fillColor, int strokeColor, int radiusPx) {
