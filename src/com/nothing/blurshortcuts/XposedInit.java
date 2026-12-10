@@ -4722,6 +4722,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             try { XposedBridge.hookAllMethods(thumbCls, "onRecycle", invalidateSnapCache); } catch (Throwable ignored) {}
             try { XposedBridge.hookAllMethods(thumbCls, "setState", invalidateSnapCache); } catch (Throwable ignored) {}
             try { XposedBridge.hookAllMethods(thumbCls, "drawSnapshot", invalidateSnapCache); } catch (Throwable ignored) {}
+            try { XposedBridge.hookAllMethods(thumbCls, "setImageMatrix", invalidateSnapCache); } catch (Throwable ignored) {}
             Log.e(TAG, "Hooked TaskThumbnailView.updateMenuOpenProgress & snapshot cache invalidation!");
         } catch (Throwable ignored) {}
     }
@@ -5009,14 +5010,41 @@ public class XposedInit implements IXposedHookLoadPackage {
                     if (initialVto.isAlive()) initialVto.removeOnPreDrawListener(this);
                     return true;
                 }
-                if (!target.isAttachedToWindow() || !target.isShown()) return true;
                 Drawable bg = target.getBackground();
-                if (bg instanceof RecentsFrostedDrawable && !((RecentsFrostedDrawable) bg).needsPositionInvalidation()) {
-                    return true;
-                }
-                target.getLocationOnScreen(loc);
+                RecentsFrostedDrawable rfd = (bg instanceof RecentsFrostedDrawable) ? (RecentsFrostedDrawable) bg : null;
+
+                // Compute effective visibility & alpha (including all parent containers + on-screen check)
+                // so BackgroundBlurDrawable NEVER gets stuck when ClearAllButton / pill / menu hides or fades out!
+                float effAlpha = 0f;
                 int w = target.getWidth();
                 int h = target.getHeight();
+                if (target.isAttachedToWindow() && target.isShown() && w > 0 && h > 0) {
+                    target.getLocationOnScreen(loc);
+                    int screenW = target.getResources().getDisplayMetrics().widthPixels;
+                    int screenH = target.getResources().getDisplayMetrics().heightPixels;
+                    boolean onScreen = (loc[0] + w > 0 && loc[0] < screenW && loc[1] + h > 0 && loc[1] < screenH);
+                    if (onScreen) {
+                        effAlpha = target.getAlpha();
+                        ViewParent p = target.getParent();
+                        while (p instanceof View && effAlpha > 0.01f) {
+                            effAlpha *= ((View) p).getAlpha();
+                            p = p.getParent();
+                        }
+                    }
+                }
+
+                if (rfd != null) {
+                    rfd.syncWindowBlurAlpha(effAlpha);
+                    if (effAlpha <= 0.01f) {
+                        return true;
+                    }
+                    if (!rfd.needsPositionInvalidation()) {
+                        return true;
+                    }
+                } else if (effAlpha <= 0.01f) {
+                    return true;
+                }
+
                 if (loc[0] != mLastX || loc[1] != mLastY || w != mLastW || h != mLastH) {
                     mLastX = loc[0];
                     mLastY = loc[1];
@@ -5036,6 +5064,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                     curVto.removeOnPreDrawListener(listener);
                     curVto.addOnPreDrawListener(listener);
                 }
+                Drawable bg = view.getBackground();
+                if (bg instanceof RecentsFrostedDrawable) {
+                    ((RecentsFrostedDrawable) bg).prewarmWindowBlur(view);
+                }
             }
             @Override
             public void onViewDetachedFromWindow(View view) {
@@ -5046,8 +5078,18 @@ public class XposedInit implements IXposedHookLoadPackage {
                 if (initialVto.isAlive()) {
                     initialVto.removeOnPreDrawListener(listener);
                 }
+                Drawable bg = view.getBackground();
+                if (bg instanceof RecentsFrostedDrawable) {
+                    ((RecentsFrostedDrawable) bg).hideWindowBlur();
+                }
             }
         });
+        if (v.isAttachedToWindow()) {
+            Drawable bg = v.getBackground();
+            if (bg instanceof RecentsFrostedDrawable) {
+                ((RecentsFrostedDrawable) bg).prewarmWindowBlur(v);
+            }
+        }
     }
 
     private static final float SNAPSHOT_BLUR_DOWNSCALE = 0.25f;
@@ -5189,6 +5231,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         private int mLastWinBlurR = -1;
         private float mLastWinCornerR = -1f;
         private int mRevealBottom = -1;
+        private float mEffAlpha = 1.0f;
         private final android.graphics.Matrix mTmpMatrix = new android.graphics.Matrix();
         private final float[] mCurMatrixVals = new float[9];
         private final float[] mLastMatrixVals = new float[9];
@@ -5273,6 +5316,47 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         void setRevealBottom(int revealBottom) {
             mRevealBottom = revealBottom;
+        }
+
+        void prewarmWindowBlur(View host) {
+            if (host == null || mBlurDrawable != null || !isBlurEnabled()) return;
+            Context ctx = host.getContext();
+            if (ctx == null) return;
+            ensureBlurReflection(ctx.getClassLoader());
+            if (sCreateBackgroundBlurDrawableMethod == null || sGetViewRootImplMethod == null) return;
+            Object vri = null;
+            try { vri = sGetViewRootImplMethod.invoke(host); } catch (Throwable ignored) {}
+            if (vri == null && host.getRootView() != null) {
+                try { vri = sGetViewRootImplMethod.invoke(host.getRootView()); } catch (Throwable ignored) {}
+            }
+            if (vri != null) {
+                try {
+                    Object created = sCreateBackgroundBlurDrawableMethod.invoke(vri);
+                    if (created instanceof Drawable) {
+                        mBlurDrawable = (Drawable) created;
+                        mBlurDrawable.setAlpha(0);
+                        mBlurDrawable.setVisible(false, false);
+                        mLastWinBlurR = -1;
+                        mLastWinCornerR = -1f;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        void syncWindowBlurAlpha(float effAlpha) {
+            mEffAlpha = effAlpha;
+            if (mBlurDrawable == null) return;
+            if (!isBlurEnabled() || effAlpha <= 0.01f || !mLastUsedWindowBlur) {
+                hideWindowBlur();
+                return;
+            }
+            int a255 = Math.max(0, Math.min(255, Math.round(effAlpha * getAlpha())));
+            if (a255 <= 0) {
+                hideWindowBlur();
+            } else {
+                mBlurDrawable.setAlpha(a255);
+                mBlurDrawable.setVisible(true, false);
+            }
         }
 
         boolean needsPositionInvalidation() {
@@ -5467,11 +5551,12 @@ public class XposedInit implements IXposedHookLoadPackage {
                         } catch (Throwable ignored) {}
                     }
                     int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
-                    if (drawBot <= b.top + 2) {
+                    int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
+                    if (drawBot <= b.top + 2 || winAlpha <= 2) {
                         hideWindowBlur();
                     } else {
                         mBlurDrawable.setBounds(b.left, b.top, b.right, drawBot);
-                        mBlurDrawable.setAlpha(alpha255);
+                        mBlurDrawable.setAlpha(winAlpha);
                         mBlurDrawable.setVisible(true, false);
                         mBlurDrawable.draw(canvas);
                     }
