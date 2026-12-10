@@ -19,6 +19,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.CompoundButton;
@@ -57,6 +58,7 @@ public class SettingsActivity extends Activity {
     private FrameLayout mNavPillHost;
     private TextView mTabBlurTv;
     private TextView mTabSettingsTv;
+    private AlertDialog mLangDialog;
 
     private static final class ThemePalette {
         int bg;
@@ -93,6 +95,26 @@ public class SettingsActivity extends Activity {
         }
 
         rebuildUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        boolean[] wr = new boolean[1];
+        mPrefs = BlurPrefs.openPrefs(this, wr);
+        if (wr[0] != mWorldReadable) {
+            mWorldReadable = wr[0];
+            rebuildUi();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mLangDialog != null && mLangDialog.isShowing()) {
+            mLangDialog.dismiss();
+            mLangDialog = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -250,6 +272,7 @@ public class SettingsActivity extends Activity {
         return Color.rgb(r, g, b);
     }
 
+    @SuppressWarnings("deprecation")
     private void setupWindowColors() {
         Window w = getWindow();
         w.setStatusBarColor(mPal.bg);
@@ -261,6 +284,13 @@ public class SettingsActivity extends Activity {
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 ctrl.setSystemBarsAppearance(mPal.isDark ? 0 : mask, mask);
             }
+        } else {
+            View decor = w.getDecorView();
+            if (decor != null) {
+                int flags = decor.getSystemUiVisibility();
+                int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                decor.setSystemUiVisibility(mPal.isDark ? (flags & ~lightFlags) : (flags | lightFlags));
+            }
         }
     }
 
@@ -268,9 +298,8 @@ public class SettingsActivity extends Activity {
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setBackgroundColor(mPal.bg);
-        outer.setFitsSystemWindows(true);
 
-        FrameLayout tabContainer = new FrameLayout(this);
+        final FrameLayout tabContainer = new FrameLayout(this);
 
         // Pre-build both pages so switching tabs animates smoothly without rebuilding or losing scroll position
         mBlurPage = createTabScrollPage();
@@ -288,9 +317,29 @@ public class SettingsActivity extends Activity {
         outer.addView(tabContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Bottom Navigation Bar with sliding pill indicator
-        outer.addView(buildBottomNav(), new LinearLayout.LayoutParams(
+        // Bottom Navigation Bar with sliding pill indicator (extends cleanly into bottom gesture inset)
+        final View bottomNav = buildBottomNav();
+        outer.addView(bottomNav, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        outer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int top;
+                int bottom;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                    top = sys.top;
+                    bottom = sys.bottom;
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                tabContainer.setPadding(0, top, 0, 0);
+                bottomNav.setPadding(0, 0, 0, bottom);
+                return insets;
+            }
+        });
 
         return outer;
     }
@@ -349,7 +398,9 @@ public class SettingsActivity extends Activity {
                 if (ilp.width != halfW) {
                     ilp.width = halfW;
                     mNavIndicator.setLayoutParams(ilp);
-                    mNavIndicator.setTranslationX(mCurrentTab == TAB_BLUR ? 0f : (float) halfW);
+                    boolean isRtl = (v.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+                    float targetX = (mCurrentTab == TAB_BLUR) ? (isRtl ? (float) halfW : 0f) : (isRtl ? 0f : (float) halfW);
+                    mNavIndicator.setTranslationX(targetX);
                 }
             }
         });
@@ -425,9 +476,11 @@ public class SettingsActivity extends Activity {
                     .start();
         }
 
-        // Slide the bottom nav pill indicator smoothly
+        // Slide the bottom nav pill indicator smoothly (RTL-aware)
         if (mNavIndicator != null && mNavPillHost != null && mNavPillHost.getWidth() > 0) {
-            float targetX = (newTab == TAB_BLUR) ? 0f : (mNavPillHost.getWidth() / 2f);
+            boolean isRtl = (mNavPillHost.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+            float halfW = mNavPillHost.getWidth() / 2f;
+            float targetX = (newTab == TAB_BLUR) ? (isRtl ? halfW : 0f) : (isRtl ? 0f : halfW);
             mNavIndicator.animate().cancel();
             mNavIndicator.animate()
                     .translationX(targetX)
@@ -697,7 +750,7 @@ public class SettingsActivity extends Activity {
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                mPrefs.edit().putString(BlurPrefs.KEY_APP_THEME, themeKey).commit();
+                mPrefs.edit().putString(BlurPrefs.KEY_APP_THEME, themeKey).apply();
                 rebuildUi();
             }
         });
@@ -709,7 +762,7 @@ public class SettingsActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(30), dp(13), dp(16), dp(13));
+        row.setPaddingRelative(dp(30), dp(13), dp(16), dp(13));
         row.setClickable(true);
         row.setFocusable(true);
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), null, null));
@@ -743,7 +796,7 @@ public class SettingsActivity extends Activity {
         sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                mPrefs.edit().putBoolean(key, isChecked).commit();
+                mPrefs.edit().putBoolean(key, isChecked).apply();
                 rebuildUi();
             }
         });
@@ -810,13 +863,16 @@ public class SettingsActivity extends Activity {
         int dialogTheme = mPal.isDark
                 ? android.R.style.Theme_DeviceDefault_Dialog_Alert
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
-        new AlertDialog.Builder(this, dialogTheme)
+        if (mLangDialog != null && mLangDialog.isShowing()) {
+            mLangDialog.dismiss();
+        }
+        mLangDialog = new AlertDialog.Builder(this, dialogTheme)
                 .setTitle(s("lang_dialog_title"))
                 .setSingleChoiceItems(labels, checkedIndex, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (which >= 0 && which < AppStrings.LANG_CODES.length) {
-                            mPrefs.edit().putString(BlurPrefs.KEY_APP_LANGUAGE, AppStrings.LANG_CODES[which]).commit();
+                            mPrefs.edit().putString(BlurPrefs.KEY_APP_LANGUAGE, AppStrings.LANG_CODES[which]).apply();
                             dialog.dismiss();
                             rebuildUi();
                         }
@@ -846,7 +902,7 @@ public class SettingsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(18);
         lp.bottomMargin = dp(8);
-        lp.leftMargin = dp(8);
+        lp.setMarginStart(dp(8));
         parent.addView(tv, lp);
     }
 
@@ -907,7 +963,7 @@ public class SettingsActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 if (mSuppressListeners) return;
-                mPrefs.edit().putBoolean(key, isChecked).commit();
+                mPrefs.edit().putBoolean(key, isChecked).apply();
                 BlurPrefs.broadcastAll(SettingsActivity.this, mPrefs);
             }
         });
@@ -982,7 +1038,7 @@ public class SettingsActivity extends Activity {
             ed.putBoolean(e.getKey(), enabled);
             e.getValue().setChecked(enabled);
         }
-        ed.commit();
+        ed.apply();
         mSuppressListeners = false;
         BlurPrefs.broadcastAll(this, mPrefs);
         Toast.makeText(this, enabled ? s("toast_all_on") : s("toast_all_off"), Toast.LENGTH_SHORT).show();
