@@ -4472,11 +4472,81 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
                 };
                 try { XposedBridge.hookAllMethods(menuCls, "onFinishInflate", menuHook); } catch (Throwable ignored) {}
-                try { XposedBridge.hookAllMethods(menuCls, "onAttachedToWindow", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "onAttachedToWindow", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            View mv = (View) param.thisObject;
+                            sOpenTaskMenuViews.add(mv);
+                            styleTaskMenuView(mv);
+                            clearTaskCardDimForMenu(mv);
+                        }
+                    }
+                }); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "onDetachedFromWindow", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            sOpenTaskMenuViews.remove((View) param.thisObject);
+                        }
+                    }
+                }); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "populateAndShowForTask", menuHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "addMenuOption", menuHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "addMenuOptions", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "animateOpenOrClosed", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            clearTaskCardDimForMenu((View) param.thisObject);
+                        }
+                    }
+                }); } catch (Throwable ignored) {}
                 Log.e(TAG, "Hooked " + clsName + " for Recents frosted glass blur!");
+            } catch (Throwable ignored) {}
+        }
+
+        // 5. Suppress card dimming when TaskMenuView opens (keeps app preview crisp & bright behind menu blur)
+        try {
+            Class<?> thumbCls = cl.loadClass("com.android.quickstep.task.thumbnail.TaskThumbnailView");
+            XposedBridge.hookAllMethods(thumbCls, "updateMenuOpenProgress", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                    if (param.args.length > 0 && param.args[0] instanceof Float) {
+                        param.args[0] = 0.0f;
+                    }
+                }
+            });
+            Log.e(TAG, "Hooked TaskThumbnailView.updateMenuOpenProgress to remove menu card dimming!");
+        } catch (Throwable ignored) {}
+    }
+
+    private static final java.util.Set<View> sOpenTaskMenuViews =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<View, Boolean>());
+
+    private static void clearScrimInView(View root) {
+        if (root == null) return;
+        Context ctx = root.getContext();
+        if (ctx == null) return;
+        try {
+            int scrimId = ctx.getResources().getIdentifier("task_thumbnail_scrim", "id", ctx.getPackageName());
+            if (scrimId != 0) {
+                View scrim = root.findViewById(scrimId);
+                if (scrim != null && scrim.getAlpha() > 0f) {
+                    scrim.setAlpha(0f);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void clearTaskCardDimForMenu(View menuView) {
+        if (menuView == null) return;
+        View tv = resolveTaskViewForMenu(menuView);
+        if (tv == null) tv = findOverlappingTaskView(menuView);
+        if (tv != null) {
+            clearScrimInView(tv);
+            try {
+                XposedHelpers.callMethod(tv, "setColorTint", 0.0f, 0);
             } catch (Throwable ignored) {}
         }
     }
@@ -4861,6 +4931,9 @@ public class XposedInit implements IXposedHookLoadPackage {
             boolean drewInWindowBlur = false;
             if (snapshotView != null && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
                 try {
+                    if (!mIsPill) {
+                        clearScrimInView(snapshotView);
+                    }
                     hideWindowBlur();
                     float blurPx = 22.0f * density;
                     if (mBlurNode == null) {
