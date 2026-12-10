@@ -37,6 +37,7 @@ echo "[2/5] Compiling Java sources..."
 
 echo "[3/5] Desugaring & compiling to DEX (D8)..."
 "$JAVA_BIN" -cp "$R8_JAR" com.android.tools.r8.D8 \
+    --min-api 26 \
     --classpath bin/classes \
     --lib "$ANDROID_JAR" \
     --output bin/dex \

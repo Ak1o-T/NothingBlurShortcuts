@@ -220,30 +220,35 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile int sCachedFrostedColorLight = 0;
     private static volatile int sLastColorCacheUiMode = -1;
 
-    // Fast Tag IDs for notification caching (application-specific range 0x7f0b91xx)
-    private static final int TAG_KEY_ROW = 0x7f0b9101;
-    private static final int TAG_KEY_IS_HUN = 0x7f0b9102;
-    private static final int TAG_KEY_IS_COLORIZED = 0x7f0b9103;
-    private static final int TAG_KEY_RIPPLE = 0x7f0b9104;
-    private static final int TAG_KEY_BLUR_ACTIVE = 0x7f0b9105;
-    private static final int TAG_KEY_LAST_BLUR_RADIUS = 0x7f0b9106;
-    private static final int TAG_KEY_BLUR_DRAWABLE = 0x7f0b9107;
-    private static final int TAG_KEY_FROSTED_DRAWABLE = 0x7f0b9108;
-    private static final int TAG_KEY_LAST_UI_MODE = 0x7f0b9109;
-    private static final int TAG_KEY_HUN_VELOCITY_Y = 0x7f0b910a;
-    private static final int TAG_KEY_HUN_VELOCITY_X = 0x7f0b910b;
-    private static final int TAG_KEY_ROW_BG = 0x7f0b910c;
-    private static final int TAG_KEY_WAS_HUN = 0x7f0b910d;
-    private static final int TAG_KEY_HUN_VELOCITY_TOP = 0x7f0b910e;
-    private static final int TAG_KEY_HUN_VELOCITY_BOT = 0x7f0b910f;
-    private static final int TAG_KEY_VOL_PREDRAW = 0x7f0b9110;
-    private static final int TAG_KEY_LS_PREDRAW = 0x7f0b9111;
-    private static final int TAG_KEY_HUN_PREDRAW = 0x7f0b9112;
-    private static final int TAG_KEY_LAST_CORNER_RADII = 0x7f0b9113;
-    private static final int TAG_KEY_HUN_BORDER_CACHE = 0x7f0b9114;
-    private static final int TAG_KEY_VOL_CAPTIONS_HIDDEN = 0x7f0b9115;
-    private static final int TAG_KEY_RECENTS_FROSTED = 0x7f0b9116;
-    private static final int TAG_KEY_RECENTS_PREDRAW = 0x7f0b9117;
+    // Safe non-colliding custom View tag IDs (0x7e0b91xx avoids SystemUI's 0x7f0bxxxx R.id space)
+    private static final int TAG_KEY_ROW = 0x7e0b9101;
+    private static final int TAG_KEY_IS_SHELF = 0x7e0b9102;
+    private static final int TAG_KEY_IS_COLORIZED = 0x7e0b9103;
+    private static final int TAG_KEY_RIPPLE = 0x7e0b9104;
+    private static final int TAG_KEY_BLUR_ACTIVE = 0x7e0b9105;
+    private static final int TAG_KEY_LAST_BLUR_RADIUS = 0x7e0b9106;
+    private static final int TAG_KEY_BLUR_DRAWABLE = 0x7e0b9107;
+    private static final int TAG_KEY_FROSTED_DRAWABLE = 0x7e0b9108;
+    private static final int TAG_KEY_LAST_UI_MODE = 0x7e0b9109;
+    private static final int TAG_KEY_HUN_VELOCITY_Y = 0x7e0b910a;
+    private static final int TAG_KEY_HUN_VELOCITY_X = 0x7e0b910b;
+    private static final int TAG_KEY_ROW_BG = 0x7e0b910c;
+    private static final int TAG_KEY_WAS_HUN = 0x7e0b910d;
+    private static final int TAG_KEY_HUN_VELOCITY_TOP = 0x7e0b910e;
+    private static final int TAG_KEY_HUN_VELOCITY_BOT = 0x7e0b910f;
+    private static final int TAG_KEY_VOL_PREDRAW = 0x7e0b9110;
+    private static final int TAG_KEY_LS_PREDRAW = 0x7e0b9111;
+    private static final int TAG_KEY_HUN_PREDRAW = 0x7e0b9112;
+    private static final int TAG_KEY_LAST_CORNER_RADII = 0x7e0b9113;
+    private static final int TAG_KEY_HUN_BORDER_CACHE = 0x7e0b9114;
+    private static final int TAG_KEY_VOL_CAPTIONS_HIDDEN = 0x7e0b9115;
+    private static final int TAG_KEY_RECENTS_FROSTED = 0x7e0b9116;
+    private static final int TAG_KEY_RECENTS_PREDRAW = 0x7e0b9117;
+    private static final int TAG_KEY_VOL_DECOR_HOOKED = 0x7e0b9118;
+    private static final int TAG_KEY_VOL_ATTACH_HOOKED = 0x7e0b9119;
+    private static final int TAG_KEY_ORIG_BG_TINT = 0x7e0b911a;
+    private static final int TAG_KEY_ORIG_ARROW_BG = 0x7e0b911b;
+    private static final Object NO_RIPPLE_SENTINEL = new Object();
     private static volatile boolean sLauncherInitialized = false;
 
     // Fast ThreadLocal guard replacing expensive Thread.getStackTrace() in Compose BackgroundKt hook
@@ -329,6 +334,8 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile boolean sPrefsReceiverRegistered = false;
     private static final Set<View> sRecentsStyledViews =
             Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
+    private static final Set<View> sVolumeStyledViews =
+            Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
 
     private static void loadPrefsFromXSharedPreferences() {
         try {
@@ -369,6 +376,15 @@ public class XposedInit implements IXposedHookLoadPackage {
                         sPrefRecentsNoMenuDim = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_NO_MENU_DIM, sPrefRecentsNoMenuDim);
                         // Trigger immediate visual refresh in whichever process received the broadcast
                         try { invalidateNotificationStack(); } catch (Throwable ignored) {}
+                        try {
+                            synchronized (sVolumeStyledViews) {
+                                for (View v : sVolumeStyledViews) {
+                                    if (v != null && v.isAttachedToWindow()) {
+                                        v.invalidate();
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
                         try {
                             synchronized (sRecentsStyledViews) {
                                 for (View v : sRecentsStyledViews) {
@@ -458,7 +474,9 @@ public class XposedInit implements IXposedHookLoadPackage {
             XposedBridge.hookAllMethods(flagsClass, "enableLockscreenBlur", new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                    param.setResult(true);
+                    if (sPrefLockscreenShortcuts) {
+                        param.setResult(true);
+                    }
                 }
             });
 
@@ -577,7 +595,9 @@ public class XposedInit implements IXposedHookLoadPackage {
                         XposedBridge.hookMethod(m, new XC_MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                param.setResult(true);
+                                if (sPrefLockscreenShortcuts) {
+                                    param.setResult(true);
+                                }
                             }
                         });
                         Log.e(TAG, "Hooked blur state boolean lambda: " + m.getName());
@@ -783,8 +803,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                         final View decor = dialog.getWindow().getDecorView();
                         if (decor != null) {
                             styleVolumeDialog(decor);
-                            if (decor.getTag(0x7f0b0b6a) == null) {
-                                decor.setTag(0x7f0b0b6a, Boolean.TRUE);
+                            if (decor.getTag(TAG_KEY_VOL_DECOR_HOOKED) == null) {
+                                decor.setTag(TAG_KEY_VOL_DECOR_HOOKED, Boolean.TRUE);
                                 decor.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                                     @Override
                                     public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -819,8 +839,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 final View decor = dialog.getWindow().getDecorView();
                                 if (decor != null) {
                                     styleVolumeDialog(decor);
-                                    if (decor.getTag(0x7f0b0b6a) == null) {
-                                        decor.setTag(0x7f0b0b6a, Boolean.TRUE);
+                                    if (decor.getTag(TAG_KEY_VOL_DECOR_HOOKED) == null) {
+                                        decor.setTag(TAG_KEY_VOL_DECOR_HOOKED, Boolean.TRUE);
                                         decor.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                                             @Override
                                             public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -882,8 +902,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                                         final View decor = d.getWindow().getDecorView();
                                         if (decor != null) {
                                             styleVolumeDialog(decor);
-                                            if (decor.getTag(0x7f0b0b6a) == null) {
-                                                decor.setTag(0x7f0b0b6a, Boolean.TRUE);
+                                            if (decor.getTag(TAG_KEY_VOL_DECOR_HOOKED) == null) {
+                                                decor.setTag(TAG_KEY_VOL_DECOR_HOOKED, Boolean.TRUE);
                                                 decor.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                                                     @Override
                                                     public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -1945,7 +1965,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                         XposedBridge.hookAllMethods(notifShelfClass, "setHideBackground", new XC_MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                                if (sStatusBarState == 1 && sScreenAwake && !sBouncerFullyShown) {
+                                if (sPrefLockscreenNotifications && sStatusBarState == 1 && sScreenAwake && !sBouncerFullyShown) {
                                     param.args[0] = false;
                                 }
                             }
@@ -2022,10 +2042,17 @@ public class XposedInit implements IXposedHookLoadPackage {
                     if (ctx == null) return;
                     ensurePrefsReceiverRegistered(ctx);
 
-                    String bgCls = bgView.getClass().getName();
-                    boolean isShelf = bgCls.contains("Shelf")
-                            || (row != null && row.getClass().getName().contains("Shelf"))
-                            || (shelfCls != null && row != null && shelfCls.isAssignableFrom(row.getClass()));
+                    Boolean cachedShelf = (Boolean) bgView.getTag(TAG_KEY_IS_SHELF);
+                    boolean isShelf;
+                    if (cachedShelf != null) {
+                        isShelf = cachedShelf;
+                    } else {
+                        String bgCls = bgView.getClass().getName();
+                        isShelf = bgCls.contains("Shelf")
+                                || (row != null && row.getClass().getName().contains("Shelf"))
+                                || (shelfCls != null && row != null && shelfCls.isAssignableFrom(row.getClass()));
+                        bgView.setTag(TAG_KEY_IS_SHELF, isShelf ? Boolean.TRUE : Boolean.FALSE);
+                    }
 
                     boolean fastIsHun = !isShelf && isRowHun(row);
                     if ((fastIsHun && !sPrefHunBlur) || (!fastIsHun && !sPrefLockscreenNotifications)) {
@@ -2168,23 +2195,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
 
                     // 1. Version 3: Floating Heads-Up Notification (HUN)
-                    // Pinned floating heads-up alert outside the shade
-                    boolean isHun = !isShelf && isRowHun(row);
+                    // Pinned floating heads-up alert outside the shade (reuse fastIsHun — avoid double reflection)
+                    boolean isHun = fastIsHun;
 
                     // 2. Version 1 vs Version 2 Detection:
-                    // Determine if row is on Lockscreen / Keyguard
                     // sStatusBarState: 1 = KEYGUARD (pure lockscreen), 2 = SHADE_LOCKED (notification shade), 0 = SHADE (notification shade)
-                    // Notifications on lockscreen are blurred. Notifications in the notification shade (0 or 2) are stock system background (no blur).
                     int curState = getCurrentStatusBarState();
                     boolean onKeyguard = (curState == 1 && sStatusBarState == 1);
-                    if (!onKeyguard && row != null && sIsOnKeyguardMethod != null) {
-                        try {
-                            Boolean ok = (Boolean) sIsOnKeyguardMethod.invoke(row);
-                            if (Boolean.TRUE.equals(ok) && curState == 1 && sStatusBarState == 1) {
-                                onKeyguard = true;
-                            }
-                        } catch (Throwable ignored) {}
-                    }
 
                     // Dynamic 120Hz Transition Architecture:
                     // On Lockscreen, dragging down opens the shade (sLsToShadeProgress: 0.0=Lockscreen -> 1.0=Shade)
@@ -2581,7 +2598,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                     if (!hun && sIsHeadsUpStateMethod != null) {
                                         try { hun = (Boolean) sIsHeadsUpStateMethod.invoke(p); } catch (Throwable ignored) {}
                                     }
-                                    if (onKg || hun) {
+                                    if ((onKg && sPrefLockscreenNotifications) || (hun && sPrefHunBlur)) {
                                         isTargetParent = true;
                                     }
                                 } catch (Throwable ignored) {}
@@ -2660,10 +2677,12 @@ public class XposedInit implements IXposedHookLoadPackage {
      */
     private static class BlurredCapsuleDrawable extends GradientDrawable {
         private final Drawable mBlurDrawable;
+        private final Drawable mOrigBg;
 
-        BlurredCapsuleDrawable(Drawable blurDrawable) {
+        BlurredCapsuleDrawable(Drawable blurDrawable, Drawable origBg) {
             super();
             mBlurDrawable = blurDrawable;
+            mOrigBg = origBg;
         }
 
         void updateBlur(int blurRadius, float cornerRadius) {
@@ -2753,6 +2772,17 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         @Override
         public void draw(Canvas canvas) {
+            if (!sPrefVolumeBlur) {
+                if (mBlurDrawable != null) {
+                    mBlurDrawable.setAlpha(0);
+                    mBlurDrawable.setVisible(false, false);
+                }
+                if (mOrigBg != null) {
+                    mOrigBg.setBounds(getBounds());
+                    mOrigBg.draw(canvas);
+                }
+                return;
+            }
             if (mBlurDrawable != null) {
                 mBlurDrawable.draw(canvas);
             }
@@ -2828,68 +2858,108 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 try { sSetBlurRadiusMethod.invoke(blurDrawable, blurRadius); } catch (Throwable ignored) {}
                             }
 
-                            BlurredCapsuleDrawable bcd = new BlurredCapsuleDrawable((Drawable) blurDrawable);
+                            Drawable origCopy = null;
+                            if (currentBg != null) {
+                                try {
+                                    Drawable.ConstantState cs = currentBg.getConstantState();
+                                    origCopy = (cs != null) ? cs.newDrawable(res) : currentBg;
+                                } catch (Throwable ignored) { origCopy = currentBg; }
+                            }
+                            BlurredCapsuleDrawable bcd = new BlurredCapsuleDrawable((Drawable) blurDrawable, origCopy);
                             bcd.setCornerRadius(cornerRadius);
                             bcd.setColor(tintColor);
                             bcd.setStroke(strokeWidth, strokeColor);
                             capsuleView.setBackground(bcd);
+                            synchronized (sVolumeStyledViews) { sVolumeStyledViews.add(capsuleView); }
 
                             // Sync blur & tint visibility/alpha with parent container reveal animation
                             // and suppress pre-layout placeholder flash (e.g. 241px button-sized state before slider expands)
                             if (!Boolean.TRUE.equals(capsuleView.getTag(TAG_KEY_VOL_PREDRAW))) {
                                 capsuleView.setTag(TAG_KEY_VOL_PREDRAW, Boolean.TRUE);
-                                final BlurredCapsuleDrawable bcdRef = bcd;
+                                final WeakReference<View> capRef = new WeakReference<>(capsuleView);
+                                final WeakReference<BlurredCapsuleDrawable> bcdRef = new WeakReference<>(bcd);
                                 final boolean isMainVolBg = (sIdVolumeBg > 0 && capsuleView.getId() == sIdVolumeBg);
                                 final int minVolHeightPx = Math.round(95.0f * density);
 
                                 final ViewTreeObserver.OnPreDrawListener volSyncListener = new ViewTreeObserver.OnPreDrawListener() {
                                     @Override
                                     public boolean onPreDraw() {
-                                        if (!capsuleView.isAttachedToWindow()) return true;
-                                        int w = capsuleView.getWidth();
-                                        int h = capsuleView.getHeight();
-                                        boolean ready = capsuleView.isShown() && w > 0 && h > 0
+                                        View cv = capRef.get();
+                                        BlurredCapsuleDrawable bd = bcdRef.get();
+                                        if (cv == null || bd == null || !cv.isAttachedToWindow()) return true;
+                                        if (!sPrefVolumeBlur) {
+                                            bd.setSyncAlpha(0);
+                                            return true;
+                                        }
+                                        int w = cv.getWidth();
+                                        int h = cv.getHeight();
+                                        boolean ready = cv.isShown() && w > 0 && h > 0
                                                 && (!isMainVolBg || h >= minVolHeightPx);
                                         float effAlpha = 0f;
                                         if (ready) {
-                                            effAlpha = capsuleView.getAlpha();
-                                            ViewParent p = capsuleView.getParent();
+                                            effAlpha = cv.getAlpha();
+                                            ViewParent p = cv.getParent();
                                             while (p instanceof View && effAlpha > 0.01f) {
                                                 effAlpha *= ((View) p).getAlpha();
                                                 p = p.getParent();
                                             }
                                         }
                                         int a255 = ready ? Math.max(0, Math.min(255, Math.round(255f * effAlpha))) : 0;
-                                        bcdRef.setSyncAlpha(a255);
+                                        bd.setSyncAlpha(a255);
                                         return true;
                                     }
                                 };
-                                ViewTreeObserver vto = capsuleView.getViewTreeObserver();
+                                final ViewTreeObserver vto = capsuleView.getViewTreeObserver();
                                 if (vto != null && vto.isAlive()) {
                                     vto.addOnPreDrawListener(volSyncListener);
                                 }
+                                capsuleView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                                    @Override
+                                    public void onViewAttachedToWindow(View v) {
+                                        ViewTreeObserver curVto = v.getViewTreeObserver();
+                                        if (curVto != null && curVto.isAlive()) {
+                                            curVto.removeOnPreDrawListener(volSyncListener);
+                                            curVto.addOnPreDrawListener(volSyncListener);
+                                        }
+                                    }
+                                    @Override
+                                    public void onViewDetachedFromWindow(View v) {
+                                        ViewTreeObserver curVto = v.getViewTreeObserver();
+                                        if (curVto != null && curVto.isAlive()) {
+                                            curVto.removeOnPreDrawListener(volSyncListener);
+                                        }
+                                        if (vto != null && vto.isAlive()) {
+                                            vto.removeOnPreDrawListener(volSyncListener);
+                                        }
+                                        BlurredCapsuleDrawable bd = bcdRef.get();
+                                        if (bd != null) bd.setSyncAlpha(0);
+                                    }
+                                });
                                 volSyncListener.onPreDraw();
                             }
 
                             capsuleView.invalidate();
-                            Log.e(TAG, "setupVolumeCapsuleBlur: Successfully attached BlurredCapsuleDrawable to " + capsuleView);
                             return;
                         }
                     }
 
-                    // 3. ViewRootImpl not yet attached: style existing gradient and attach listener
+                    // 3. ViewRootImpl not yet attached: style existing gradient and attach one-shot listener
                     if (currentBg != null) {
                         applyFrostedGlassToDrawable(currentBg, tintColor, strokeWidth, strokeColor);
                     }
-                    if (!capsuleView.isAttachedToWindow()) {
+                    if (!capsuleView.isAttachedToWindow() && !Boolean.TRUE.equals(capsuleView.getTag(TAG_KEY_VOL_ATTACH_HOOKED))) {
+                        capsuleView.setTag(TAG_KEY_VOL_ATTACH_HOOKED, Boolean.TRUE);
                         capsuleView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                             @Override
                             public void onViewAttachedToWindow(View v) {
                                 v.removeOnAttachStateChangeListener(this);
+                                v.setTag(TAG_KEY_VOL_ATTACH_HOOKED, null);
                                 v.post(new Runnable() {
                                     @Override
                                     public void run() {
-                                        setupVolumeCapsuleBlur(capsuleView, tintColor, strokeWidth, strokeColor);
+                                        if (sPrefVolumeBlur) {
+                                            setupVolumeCapsuleBlur(capsuleView, tintColor, strokeWidth, strokeColor);
+                                        }
                                     }
                                 });
                             }
@@ -2907,7 +2977,6 @@ public class XposedInit implements IXposedHookLoadPackage {
             applyRunnable.run();
         } else {
             capsuleView.post(applyRunnable);
-            applyRunnable.run();
         }
     }
 
@@ -4129,16 +4198,15 @@ public class XposedInit implements IXposedHookLoadPackage {
         public void run() {
             synchronized (sAllNotificationBackgrounds) {
                 for (View bgView : sAllNotificationBackgrounds) {
+                    if (bgView == null) continue;
                     View row = (View) bgView.getTag(TAG_KEY_ROW);
                     if (row != null && isRowHun(row)) {
                         continue;
                     }
                     cleanupBlur(bgView);
-                    if (bgView != null) {
-                        try {
-                            bgView.invalidate();
-                        } catch (Throwable ignored) {}
-                    }
+                    try {
+                        bgView.invalidate();
+                    } catch (Throwable ignored) {}
                 }
             }
             if (sNsslView != null) {
@@ -4150,18 +4218,8 @@ public class XposedInit implements IXposedHookLoadPackage {
     };
 
     private static void clearAllNotificationBlurs() {
-        // 1. Synchronously on current thread: immediately set blur radius to 0 and hide drawable (zero latency)
-        synchronized (sAllNotificationBackgrounds) {
-            for (View bgView : sAllNotificationBackgrounds) {
-                View row = (View) bgView.getTag(TAG_KEY_ROW);
-                if (row != null && isRowHun(row)) {
-                    continue;
-                }
-                cleanupBlur(bgView);
-            }
-        }
-
-        // 2. Schedule UI thread execution to invalidate views and force ViewRootImpl Aggregator to commit to SurfaceFlinger
+        // Always execute View/ViewTreeObserver/Drawable mutations on the main UI thread
+        // (handleGoingToSleep can fire from KeyguardViewMediator Binder threads).
         if (Looper.myLooper() == Looper.getMainLooper()) {
             sClearAllNotificationBlursRunnable.run();
         } else {
@@ -4748,6 +4806,8 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (menuView == null) return;
         Context ctx = menuView.getContext();
         if (ctx == null) return;
+        ensurePrefsReceiverRegistered(ctx);
+        if (!sPrefRecentsMenu) return;
         float density = ctx.getResources().getDisplayMetrics().density;
         float cardRadius = 24.0f * density;
 
@@ -4835,24 +4895,32 @@ public class XposedInit implements IXposedHookLoadPackage {
             return rfd;
         }
         Drawable stockCopy = null;
+        boolean canMutateOrigForRipple = false;
         if (origBg != null) {
             try {
                 Drawable.ConstantState cs = origBg.getConstantState();
-                stockCopy = (cs != null) ? cs.newDrawable(v.getResources()) : origBg;
+                if (cs != null) {
+                    stockCopy = cs.newDrawable(v.getResources());
+                    canMutateOrigForRipple = true;
+                } else {
+                    stockCopy = origBg;
+                }
             } catch (Throwable ignored) {
                 stockCopy = origBg;
             }
         }
         Drawable ripple = null;
-        if (origBg instanceof android.graphics.drawable.RippleDrawable) {
-            ripple = stripOpaqueRippleContent((android.graphics.drawable.RippleDrawable) origBg);
-        } else if (origBg instanceof LayerDrawable) {
-            LayerDrawable ld = (LayerDrawable) origBg;
-            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
-                Drawable l = ld.getDrawable(i);
-                if (l instanceof android.graphics.drawable.RippleDrawable) {
-                    ripple = stripOpaqueRippleContent((android.graphics.drawable.RippleDrawable) l);
-                    break;
+        if (canMutateOrigForRipple) {
+            if (origBg instanceof android.graphics.drawable.RippleDrawable) {
+                ripple = stripOpaqueRippleContent((android.graphics.drawable.RippleDrawable) origBg);
+            } else if (origBg instanceof LayerDrawable) {
+                LayerDrawable ld = (LayerDrawable) origBg;
+                for (int i = 0; i < ld.getNumberOfLayers(); i++) {
+                    Drawable l = ld.getDrawable(i);
+                    if (l instanceof android.graphics.drawable.RippleDrawable) {
+                        ripple = stripOpaqueRippleContent((android.graphics.drawable.RippleDrawable) l);
+                        break;
+                    }
                 }
             }
         }
@@ -4879,12 +4947,12 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     private static void ensureRecentsPreDraw(final View v) {
         if (v == null || Boolean.TRUE.equals(v.getTag(TAG_KEY_RECENTS_PREDRAW))) return;
-        ViewTreeObserver vto = v.getViewTreeObserver();
-        if (vto == null || !vto.isAlive()) return;
+        final ViewTreeObserver initialVto = v.getViewTreeObserver();
+        if (initialVto == null || !initialVto.isAlive()) return;
         v.setTag(TAG_KEY_RECENTS_PREDRAW, Boolean.TRUE);
         final WeakReference<View> ref = new WeakReference<>(v);
         final int[] loc = new int[2];
-        vto.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+        final ViewTreeObserver.OnPreDrawListener listener = new ViewTreeObserver.OnPreDrawListener() {
             private int mLastX = Integer.MIN_VALUE;
             private int mLastY = Integer.MIN_VALUE;
             private int mLastW = -1;
@@ -4893,7 +4961,15 @@ public class XposedInit implements IXposedHookLoadPackage {
             @Override
             public boolean onPreDraw() {
                 View target = ref.get();
-                if (target == null || !target.isAttachedToWindow() || !target.isShown()) return true;
+                if (target == null) {
+                    if (initialVto.isAlive()) initialVto.removeOnPreDrawListener(this);
+                    return true;
+                }
+                if (!target.isAttachedToWindow() || !target.isShown()) return true;
+                Drawable bg = target.getBackground();
+                if (bg instanceof RecentsFrostedDrawable && !((RecentsFrostedDrawable) bg).needsPositionInvalidation()) {
+                    return true;
+                }
                 target.getLocationOnScreen(loc);
                 int w = target.getWidth();
                 int h = target.getHeight();
@@ -4905,6 +4981,27 @@ public class XposedInit implements IXposedHookLoadPackage {
                     target.invalidate();
                 }
                 return true;
+            }
+        };
+        initialVto.addOnPreDrawListener(listener);
+        v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View view) {
+                ViewTreeObserver curVto = view.getViewTreeObserver();
+                if (curVto != null && curVto.isAlive()) {
+                    curVto.removeOnPreDrawListener(listener);
+                    curVto.addOnPreDrawListener(listener);
+                }
+            }
+            @Override
+            public void onViewDetachedFromWindow(View view) {
+                ViewTreeObserver curVto = view.getViewTreeObserver();
+                if (curVto != null && curVto.isAlive()) {
+                    curVto.removeOnPreDrawListener(listener);
+                }
+                if (initialVto.isAlive()) {
+                    initialVto.removeOnPreDrawListener(listener);
+                }
             }
         });
     }
@@ -4925,6 +5022,8 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         private final WeakReference<View> mHostRef;
         private WeakReference<View> mTaskViewRef;
+        private WeakReference<View> mCachedSnapshotRef;
+        private WeakReference<View> mCachedLiveTileRef;
         private boolean mIsPill;
         private float mFixedRadiusPx;
         private int mKind;
@@ -4934,7 +5033,15 @@ public class XposedInit implements IXposedHookLoadPackage {
         private RenderNode mBlurNode;
         private int mLastRecW = -1, mLastRecH = -1;
         private float mLastBlurPx = -1f;
+        private boolean mLastRecDark = false;
+        private int mLastSnapId = 0;
+        private boolean mHasRecorded = false;
+        private boolean mLastUsedWindowBlur = true;
+        private int mLastWinBlurR = -1;
+        private float mLastWinCornerR = -1f;
         private final android.graphics.Matrix mTmpMatrix = new android.graphics.Matrix();
+        private final float[] mCurMatrixVals = new float[9];
+        private final float[] mLastMatrixVals = new float[9];
         private final RectF mRectF = new RectF();
         private final Path mPath = new Path();
         private final Paint mTintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -4974,8 +5081,18 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         void setTaskView(View taskView) {
             if (taskView != null) {
-                mTaskViewRef = new WeakReference<>(taskView);
+                View prev = (mTaskViewRef != null) ? mTaskViewRef.get() : null;
+                if (prev != taskView) {
+                    mTaskViewRef = new WeakReference<>(taskView);
+                    mCachedSnapshotRef = null;
+                    mCachedLiveTileRef = null;
+                    mHasRecorded = false;
+                }
             }
+        }
+
+        boolean needsPositionInvalidation() {
+            return mLastUsedWindowBlur || mKind == KIND_CLEAR_ALL || mKind == KIND_MENU;
         }
 
         @Override
@@ -4990,6 +5107,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                 if (tv == null && !mIsPill) {
                     tv = findOverlappingTaskView(host);
                 }
+                mCachedSnapshotRef = null;
+                mCachedLiveTileRef = null;
                 if (tv != null) mTaskViewRef = new WeakReference<>(tv);
             }
             if (tv == null) return null;
@@ -5000,14 +5119,21 @@ public class XposedInit implements IXposedHookLoadPackage {
                 mIdLiveTile = ctx.getResources().getIdentifier("task_thumbnail_live_tile", "id", ctx.getPackageName());
             }
             if (mIdLiveTile > 0) {
-                View liveTile = tv.findViewById(mIdLiveTile);
+                View liveTile = (mCachedLiveTileRef != null) ? mCachedLiveTileRef.get() : null;
+                if (liveTile == null || !liveTile.isAttachedToWindow()) {
+                    liveTile = tv.findViewById(mIdLiveTile);
+                    if (liveTile != null) mCachedLiveTileRef = new WeakReference<>(liveTile);
+                }
                 if (liveTile != null && liveTile.getVisibility() == View.VISIBLE) {
-                    // Active live app window (punch-hole): fall back to SurfaceFlinger BackgroundBlurDrawable
                     return null;
                 }
             }
             if (mIdSnapshot <= 0) return null;
-            View snapshot = tv.findViewById(mIdSnapshot);
+            View snapshot = (mCachedSnapshotRef != null) ? mCachedSnapshotRef.get() : null;
+            if (snapshot == null || !snapshot.isAttachedToWindow()) {
+                snapshot = tv.findViewById(mIdSnapshot);
+                if (snapshot != null) mCachedSnapshotRef = new WeakReference<>(snapshot);
+            }
             if (snapshot != null
                     && snapshot.getVisibility() == View.VISIBLE
                     && snapshot.getWidth() > 0 && snapshot.getHeight() > 0) {
@@ -5021,6 +5147,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                 mBlurDrawable.setAlpha(0);
                 mBlurDrawable.setVisible(false, false);
             }
+        }
+
+        private void discardNode() {
+            if (mBlurNode != null && Build.VERSION.SDK_INT >= 29) {
+                mBlurNode.discardDisplayList();
+            }
+            mHasRecorded = false;
         }
 
         @Override
@@ -5052,6 +5185,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             // Live toggle OFF: hide blur and render original stock background immediately
             if (!isBlurEnabled()) {
                 hideWindowBlur();
+                discardNode();
                 if (mStockBg != null) {
                     mStockBg.setBounds(b.left, b.top, b.right, b.bottom);
                     mStockBg.setAlpha(alpha255);
@@ -5095,19 +5229,37 @@ public class XposedInit implements IXposedHookLoadPackage {
                         mLastRecW = w;
                         mLastRecH = h;
                         mLastBlurPx = blurPx;
+                        mHasRecorded = false;
                     }
                     mTmpMatrix.reset();
                     snapshotView.transformMatrixToGlobal(mTmpMatrix);
                     host.transformMatrixToLocal(mTmpMatrix);
                     mTmpMatrix.postTranslate(-b.left, -b.top);
+                    mTmpMatrix.getValues(mCurMatrixVals);
 
-                    Canvas rc = mBlurNode.beginRecording(w, h);
-                    rc.save();
-                    rc.drawColor(isDark ? 0xFF1A1A1A : 0xFFF2F2F2);
-                    rc.concat(mTmpMatrix);
-                    snapshotView.draw(rc);
-                    rc.restore();
-                    mBlurNode.endRecording();
+                    int snapId = System.identityHashCode(snapshotView);
+                    boolean matrixChanged = !mHasRecorded || mLastRecDark != isDark || mLastSnapId != snapId;
+                    if (!matrixChanged) {
+                        for (int mi = 0; mi < 9; mi++) {
+                            if (Math.abs(mCurMatrixVals[mi] - mLastMatrixVals[mi]) > 0.25f) {
+                                matrixChanged = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (matrixChanged || !mBlurNode.hasDisplayList()) {
+                        Canvas rc = mBlurNode.beginRecording(w, h);
+                        rc.save();
+                        rc.drawColor(isDark ? 0xFF1A1A1A : 0xFFF2F2F2);
+                        rc.concat(mTmpMatrix);
+                        snapshotView.draw(rc);
+                        rc.restore();
+                        mBlurNode.endRecording();
+                        System.arraycopy(mCurMatrixVals, 0, mLastMatrixVals, 0, 9);
+                        mLastRecDark = isDark;
+                        mLastSnapId = snapId;
+                        mHasRecorded = true;
+                    }
 
                     mBlurNode.setAlpha(combinedAlpha);
                     canvas.save();
@@ -5115,10 +5267,12 @@ public class XposedInit implements IXposedHookLoadPackage {
                     canvas.drawRenderNode(mBlurNode);
                     canvas.restore();
                     drewInWindowBlur = true;
+                    mLastUsedWindowBlur = false;
                 } catch (Throwable ignored) {}
             }
 
             if (!drewInWindowBlur) {
+                mLastUsedWindowBlur = true;
                 // Live SurfaceFlinger BackgroundBlurDrawable (same engine as HUN!)
                 ensureBlurReflection(ctx.getClassLoader());
                 if (mBlurDrawable == null && sCreateBackgroundBlurDrawableMethod != null) {
@@ -5134,17 +5288,25 @@ public class XposedInit implements IXposedHookLoadPackage {
                             Object created = sCreateBackgroundBlurDrawableMethod.invoke(vri);
                             if (created instanceof Drawable) {
                                 mBlurDrawable = (Drawable) created;
+                                mLastWinBlurR = -1;
+                                mLastWinCornerR = -1f;
                             }
                         } catch (Throwable ignored) {}
                     }
                 }
                 if (mBlurDrawable != null) {
                     int blurR = Math.round(26.0f * density);
-                    if (sSetBlurRadiusMethod != null) {
-                        try { sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR); } catch (Throwable ignored) {}
+                    if (blurR != mLastWinBlurR && sSetBlurRadiusMethod != null) {
+                        try {
+                            sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR);
+                            mLastWinBlurR = blurR;
+                        } catch (Throwable ignored) {}
                     }
-                    if (sSetCornerRadiusSingleMethod != null) {
-                        try { sSetCornerRadiusSingleMethod.invoke(mBlurDrawable, radius); } catch (Throwable ignored) {}
+                    if (Math.abs(radius - mLastWinCornerR) > 0.25f && sSetCornerRadiusSingleMethod != null) {
+                        try {
+                            sSetCornerRadiusSingleMethod.invoke(mBlurDrawable, radius);
+                            mLastWinCornerR = radius;
+                        } catch (Throwable ignored) {}
                     }
                     mBlurDrawable.setBounds(b.left, b.top, b.right, b.bottom);
                     mBlurDrawable.setAlpha(alpha255);
