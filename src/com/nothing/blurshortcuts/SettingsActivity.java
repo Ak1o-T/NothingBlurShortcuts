@@ -20,7 +20,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.CompoundButton;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -49,6 +51,12 @@ public class SettingsActivity extends Activity {
     private ThemePalette mPal;
     private final Map<String, Switch> mSwitches = new LinkedHashMap<>();
     private boolean mSuppressListeners = false;
+    private ScrollView mBlurPage;
+    private ScrollView mSettingsPage;
+    private View mNavIndicator;
+    private FrameLayout mNavPillHost;
+    private TextView mTabBlurTv;
+    private TextView mTabSettingsTv;
 
     private static final class ThemePalette {
         int bg;
@@ -262,6 +270,32 @@ public class SettingsActivity extends Activity {
         outer.setBackgroundColor(mPal.bg);
         outer.setFitsSystemWindows(true);
 
+        FrameLayout tabContainer = new FrameLayout(this);
+
+        // Pre-build both pages so switching tabs animates smoothly without rebuilding or losing scroll position
+        mBlurPage = createTabScrollPage();
+        buildBlurTab((LinearLayout) mBlurPage.getChildAt(0));
+        mBlurPage.setVisibility(mCurrentTab == TAB_BLUR ? View.VISIBLE : View.GONE);
+        tabContainer.addView(mBlurPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        mSettingsPage = createTabScrollPage();
+        buildSettingsTab((LinearLayout) mSettingsPage.getChildAt(0));
+        mSettingsPage.setVisibility(mCurrentTab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        tabContainer.addView(mSettingsPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        outer.addView(tabContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Bottom Navigation Bar with sliding pill indicator
+        outer.addView(buildBottomNav(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return outer;
+    }
+
+    private ScrollView createTabScrollPage() {
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout content = new LinearLayout(this);
@@ -269,21 +303,7 @@ public class SettingsActivity extends Activity {
         content.setPadding(dp(18), dp(20), dp(18), dp(28));
         scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        if (mCurrentTab == TAB_BLUR) {
-            buildBlurTab(content);
-        } else {
-            buildSettingsTab(content);
-        }
-
-        outer.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        // Bottom Navigation Bar
-        outer.addView(buildBottomNav(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        return outer;
+        return scroll;
     }
 
     private View buildBottomNav() {
@@ -296,29 +316,46 @@ public class SettingsActivity extends Activity {
         navContainer.addView(topBorder, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.75f))));
 
+        mNavPillHost = new FrameLayout(this);
+        LinearLayout.LayoutParams hostLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        hostLp.setMargins(dp(18), dp(10), dp(18), dp(12));
+
+        // Sliding pill background indicator
+        mNavIndicator = new View(this);
+        mNavIndicator.setBackground(makeRoundedBg(mPal.navPillActive, 0, dp(999)));
+        mNavPillHost.addView(mNavIndicator, new FrameLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Tab labels row on top of the sliding pill
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
-        bar.setPadding(dp(18), dp(10), dp(18), dp(12));
 
-        bar.addView(createNavTab(TAB_BLUR, s("tab_blur")),
-                createTabLp(true));
-        bar.addView(createNavTab(TAB_SETTINGS, s("tab_settings")),
-                createTabLp(false));
+        mTabBlurTv = createNavTab(TAB_BLUR, s("tab_blur"));
+        mTabSettingsTv = createNavTab(TAB_SETTINGS, s("tab_settings"));
+        bar.addView(mTabBlurTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        bar.addView(mTabSettingsTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        mNavPillHost.addView(bar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        navContainer.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        mNavPillHost.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                int w = r - l;
+                if (w <= 0 || mNavIndicator == null) return;
+                int halfW = w / 2;
+                ViewGroup.LayoutParams ilp = mNavIndicator.getLayoutParams();
+                if (ilp.width != halfW) {
+                    ilp.width = halfW;
+                    mNavIndicator.setLayoutParams(ilp);
+                    mNavIndicator.setTranslationX(mCurrentTab == TAB_BLUR ? 0f : (float) halfW);
+                }
+            }
+        });
+
+        navContainer.addView(mNavPillHost, hostLp);
         return navContainer;
-    }
-
-    private LinearLayout.LayoutParams createTabLp(boolean isFirst) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        if (isFirst) {
-            lp.setMarginEnd(dp(6));
-        } else {
-            lp.setMarginStart(dp(6));
-        }
-        return lp;
     }
 
     private TextView createNavTab(final int tabIndex, String label) {
@@ -330,20 +367,85 @@ public class SettingsActivity extends Activity {
         tv.setTypeface(active ? Typeface.create("sans-serif-medium", Typeface.BOLD)
                 : Typeface.create("sans-serif-medium", Typeface.NORMAL));
         tv.setTextColor(active ? mPal.navTextActive : mPal.navTextInactive);
-        GradientDrawable bg = makeRoundedBg(active ? mPal.navPillActive : Color.TRANSPARENT, 0, dp(999));
-        tv.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), bg, null));
+        GradientDrawable mask = makeRoundedBg(Color.WHITE, 0, dp(999));
+        tv.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple), null, mask));
         tv.setClickable(true);
         tv.setFocusable(true);
         tv.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (mCurrentTab != tabIndex) {
-                    mCurrentTab = tabIndex;
-                    rebuildUi();
-                }
+                switchTab(tabIndex);
             }
         });
         return tv;
+    }
+
+    private void switchTab(int newTab) {
+        if (newTab == mCurrentTab) return;
+        int oldTab = mCurrentTab;
+        mCurrentTab = newTab;
+
+        final View outView = (oldTab == TAB_BLUR) ? mBlurPage : mSettingsPage;
+        final View inView = (newTab == TAB_BLUR) ? mBlurPage : mSettingsPage;
+        float dir = (newTab > oldTab) ? 1f : -1f;
+        DecelerateInterpolator outInterp = new DecelerateInterpolator(1.8f);
+        DecelerateInterpolator inInterp = new DecelerateInterpolator(2.2f);
+
+        if (outView != null) {
+            outView.animate().cancel();
+            outView.animate()
+                    .translationX(-dir * dp(32))
+                    .alpha(0f)
+                    .setDuration(170)
+                    .setInterpolator(outInterp)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            if ((mCurrentTab == TAB_BLUR && outView == mSettingsPage)
+                                    || (mCurrentTab == TAB_SETTINGS && outView == mBlurPage)) {
+                                outView.setVisibility(View.GONE);
+                                outView.setTranslationX(0f);
+                                outView.setAlpha(1f);
+                            }
+                        }
+                    })
+                    .start();
+        }
+
+        if (inView != null) {
+            inView.animate().cancel();
+            inView.setVisibility(View.VISIBLE);
+            inView.setAlpha(0f);
+            inView.setTranslationX(dir * dp(44));
+            inView.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(240)
+                    .setInterpolator(inInterp)
+                    .start();
+        }
+
+        // Slide the bottom nav pill indicator smoothly
+        if (mNavIndicator != null && mNavPillHost != null && mNavPillHost.getWidth() > 0) {
+            float targetX = (newTab == TAB_BLUR) ? 0f : (mNavPillHost.getWidth() / 2f);
+            mNavIndicator.animate().cancel();
+            mNavIndicator.animate()
+                    .translationX(targetX)
+                    .setDuration(240)
+                    .setInterpolator(inInterp)
+                    .start();
+        }
+
+        // Update active/inactive tab text styling
+        if (mTabBlurTv != null && mTabSettingsTv != null) {
+            boolean blurActive = (newTab == TAB_BLUR);
+            mTabBlurTv.setTextColor(blurActive ? mPal.navTextActive : mPal.navTextInactive);
+            mTabBlurTv.setTypeface(blurActive ? Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    : Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            mTabSettingsTv.setTextColor(!blurActive ? mPal.navTextActive : mPal.navTextInactive);
+            mTabSettingsTv.setTypeface(!blurActive ? Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    : Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        }
     }
 
     // ==================== TAB 0: BLUR CONTROLS ====================
