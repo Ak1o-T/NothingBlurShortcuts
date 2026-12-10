@@ -4680,9 +4680,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         if (param.thisObject instanceof View) {
                             View mv = (View) param.thisObject;
+                            boolean closing = (param.args.length > 0 && param.args[0] instanceof Boolean && (Boolean) param.args[0]);
                             styleTaskMenuView(mv);
                             clearTaskCardDimForMenu(mv);
-                            syncTaskMenuRevealAnimator(mv);
+                            syncTaskMenuRevealAnimator(mv, closing);
                         }
                     }
                 }); } catch (Throwable ignored) {}
@@ -5118,7 +5119,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static final int[] sRecentsBorderColorsLight = new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
     private static final float[] sRecentsBorderStops = new float[]{0.0f, 0.48f, 1.0f};
 
-    private static void syncTaskMenuRevealAnimator(final View menuView) {
+    private static void syncTaskMenuRevealAnimator(final View menuView, final boolean closing) {
         if (menuView == null) return;
         try {
             View optionLayout = null;
@@ -5141,15 +5142,23 @@ public class XposedInit implements IXposedHookLoadPackage {
                     @Override
                     public void onAnimationUpdate(ValueAnimator animation) {
                         try {
+                            int relBottom = -1;
                             android.view.ViewOutlineProvider vop = menuView.getOutlineProvider();
                             if (vop != null && Build.VERSION.SDK_INT >= 24) {
                                 tmpOutline.setEmpty();
                                 vop.getOutline(menuView, tmpOutline);
                                 if (tmpOutline.getRect(tmpRect) && tmpRect.width() > 0) {
-                                    int relBottom = tmpRect.bottom - target.getTop();
-                                    rfd.setRevealBottom(Math.max(0, relBottom));
-                                    target.invalidate();
+                                    relBottom = tmpRect.bottom - target.getTop();
                                 }
+                            }
+                            if (relBottom < 0 && target.getHeight() > 0) {
+                                float frac = animation.getAnimatedFraction();
+                                float revealFrac = closing ? (1.0f - frac) : frac;
+                                relBottom = Math.round(target.getHeight() * revealFrac);
+                            }
+                            if (relBottom >= 0) {
+                                rfd.setRevealBottom(Math.max(0, relBottom));
+                                target.invalidate();
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -5157,7 +5166,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                 va.addListener(new android.animation.AnimatorListenerAdapter() {
                     @Override
                     public void onAnimationEnd(android.animation.Animator animation) {
-                        rfd.setRevealBottom(-1);
+                        rfd.setRevealBottom(closing ? 0 : -1);
+                        if (closing) {
+                            rfd.hideWindowBlur();
+                        }
                         target.invalidate();
                     }
                 });
@@ -5594,13 +5606,19 @@ public class XposedInit implements IXposedHookLoadPackage {
             mLastUsedWindowBlur = true;
             int drawBot = (mRevealBottom >= 0) ? Math.min(b.bottom, b.top + mRevealBottom) : b.bottom;
             int drawH = drawBot - b.top;
-            float effA = (mKind == KIND_CLEAR_ALL) ? mEffAlpha : Math.max(mEffAlpha, 0.01f);
-            int winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * effA)));
+            int winAlpha;
+            if (mKind == KIND_CLEAR_ALL) {
+                winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * mEffAlpha)));
+            } else {
+                // Compute live View alpha directly during draw() so Frame 0 NEVER gets stuck at stale pre-layout 0f
+                float liveViewAlpha = host.getAlpha();
+                winAlpha = Math.max(0, Math.min(255, Math.round(alpha255 * liveViewAlpha)));
+            }
             if (drawH <= 2 || winAlpha <= 2) {
                 hideWindowBlur();
                 return;
             }
-            float drawAlphaF = winAlpha / 255f;
+            float drawAlphaF = combinedAlpha;
             float drawRadius = mIsPill ? (Math.min(w, drawH) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, drawH) / 2.0f);
 
             mRectF.set(b.left, b.top, b.right, drawBot);
