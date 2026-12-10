@@ -248,6 +248,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static final int TAG_KEY_VOL_ATTACH_HOOKED = 0x7e0b9119;
     private static final int TAG_KEY_ORIG_BG_TINT = 0x7e0b911a;
     private static final int TAG_KEY_ORIG_ARROW_BG = 0x7e0b911b;
+    private static final int TAG_KEY_SNAPSHOT_BLUR_NODE = 0x7e0b911c;
     private static final Object NO_RIPPLE_SENTINEL = new Object();
     private static volatile boolean sLauncherInitialized = false;
 
@@ -4650,7 +4651,20 @@ public class XposedInit implements IXposedHookLoadPackage {
                         }
                     }
                 }); } catch (Throwable ignored) {}
-                try { XposedBridge.hookAllMethods(menuCls, "populateAndShowForTask", menuHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(menuCls, "populateAndShowForTask", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            styleTaskMenuView((View) param.thisObject);
+                        }
+                    }
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (param.thisObject instanceof View) {
+                            styleTaskMenuView((View) param.thisObject);
+                        }
+                    }
+                }); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "addMenuOption", menuHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "addMenuOptions", menuHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(menuCls, "animateOpenOrClosed", new XC_MethodHook() {
@@ -4665,7 +4679,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {}
         }
 
-        // 5. Suppress card dimming when TaskMenuView opens (keeps app preview crisp & bright behind menu blur)
+        // 5. Suppress card dimming when TaskMenuView opens & invalidate shared RenderNode on thumbnail recycle/state update
         try {
             Class<?> thumbCls = cl.loadClass("com.android.quickstep.task.thumbnail.TaskThumbnailView");
             XposedBridge.hookAllMethods(thumbCls, "updateMenuOpenProgress", new XC_MethodHook() {
@@ -4676,7 +4690,24 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
                 }
             });
-            Log.e(TAG, "Hooked TaskThumbnailView.updateMenuOpenProgress to remove menu card dimming!");
+            XC_MethodHook invalidateSnapCache = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    if (param.thisObject instanceof View) {
+                        View sv = (View) param.thisObject;
+                        Object tag = sv.getTag(TAG_KEY_SNAPSHOT_BLUR_NODE);
+                        if (tag instanceof SnapshotBlurCache) {
+                            SnapshotBlurCache c = (SnapshotBlurCache) tag;
+                            if (c.node != null && Build.VERSION.SDK_INT >= 29) {
+                                c.node.discardDisplayList();
+                            }
+                        }
+                    }
+                }
+            };
+            try { XposedBridge.hookAllMethods(thumbCls, "onRecycle", invalidateSnapCache); } catch (Throwable ignored) {}
+            try { XposedBridge.hookAllMethods(thumbCls, "setState", invalidateSnapCache); } catch (Throwable ignored) {}
+            Log.e(TAG, "Hooked TaskThumbnailView.updateMenuOpenProgress & snapshot cache invalidation!");
         } catch (Throwable ignored) {}
     }
 
@@ -5006,10 +5037,60 @@ public class XposedInit implements IXposedHookLoadPackage {
         });
     }
 
+    private static final class SnapshotBlurCache {
+        RenderNode node;
+        int w;
+        int h;
+        float blurPx;
+        boolean dark;
+        long lastRecordedUptime;
+    }
+
+    private static RenderNode getOrRecordSnapshotBlurNode(View snapshotView, float blurPx, boolean isDark) {
+        if (snapshotView == null || Build.VERSION.SDK_INT < 31) return null;
+        int sw = snapshotView.getWidth();
+        int sh = snapshotView.getHeight();
+        if (sw <= 0 || sh <= 0) return null;
+        // Top 65% of the card covers both the expanded top pill and the full dropdown menu
+        int nodeW = sw;
+        int nodeH = Math.min(sh, Math.max(1, Math.round(sh * 0.65f)));
+
+        Object tag = snapshotView.getTag(TAG_KEY_SNAPSHOT_BLUR_NODE);
+        SnapshotBlurCache cache = (tag instanceof SnapshotBlurCache) ? (SnapshotBlurCache) tag : null;
+        if (cache == null) {
+            cache = new SnapshotBlurCache();
+            cache.node = new RenderNode("RecentsSharedCardBlur");
+            snapshotView.setTag(TAG_KEY_SNAPSHOT_BLUR_NODE, cache);
+        }
+
+        boolean needConfig = (cache.w != nodeW || cache.h != nodeH || Math.abs(cache.blurPx - blurPx) > 0.25f);
+        if (needConfig) {
+            cache.node.setPosition(0, 0, nodeW, nodeH);
+            cache.node.setRenderEffect(RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP));
+            cache.node.setAlpha(1.0f);
+            cache.w = nodeW;
+            cache.h = nodeH;
+            cache.blurPx = blurPx;
+        }
+
+        if (needConfig || cache.dark != isDark || !cache.node.hasDisplayList()) {
+            Canvas rc = cache.node.beginRecording(nodeW, nodeH);
+            rc.save();
+            rc.drawColor(isDark ? 0xFF1A1A1A : 0xFFF2F2F2);
+            snapshotView.draw(rc);
+            rc.restore();
+            cache.node.endRecording();
+            cache.dark = isDark;
+            cache.lastRecordedUptime = android.os.SystemClock.uptimeMillis();
+        }
+        return cache.node;
+    }
+
     /**
      * Hybrid Live Frosted Glass drawable for Recents pills & dropdown menu (1:1 HUN visual style):
-     * - Over background app snapshots (TaskThumbnailView): GPU RenderNode + RenderEffect.createBlurEffect
-     *   blurs the ACTUAL app preview directly beneath the pill/menu!
+     * - Over background app snapshots (TaskThumbnailView): shared GPU RenderNode + RenderEffect.createBlurEffect
+     *   recorded ONCE in snapshotView's coordinate space and replayed at 120Hz with zero re-recording during
+     *   pill expand / menu reveal animations!
      * - Over LiveTileView (active playing app/video) or ClearAllButton (wallpaper):
      *   Hardware SurfaceFlinger BackgroundBlurDrawable blurs the live window/wallpaper behind Launcher!
      * - Overlaid with authentic Nothing OS Lucent tint + AGSL micro-grain + directional specular gradient border.
@@ -5122,7 +5203,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
 
         boolean needsPositionInvalidation() {
-            return mLastUsedWindowBlur || mKind == KIND_CLEAR_ALL || mKind == KIND_MENU;
+            return mLastUsedWindowBlur || mKind == KIND_CLEAR_ALL;
         }
 
         @Override
@@ -5245,7 +5326,7 @@ public class XposedInit implements IXposedHookLoadPackage {
             canvas.clipPath(mPath);
 
             // 1. Live blur layer:
-            //    (A) GPU RenderNode + RenderEffect blur of actual app snapshot directly underneath (for background app cards)
+            //    (A) Shared GPU RenderNode + RenderEffect blur of actual app snapshot (recorded ONCE per card -> 120Hz!)
             //    (B) SurfaceFlinger BackgroundBlurDrawable (for LiveTileView active app & ClearAllButton over wallpaper)
             View snapshotView = findVisibleSnapshotView(host, ctx);
             boolean drewInWindowBlur = false;
@@ -5256,54 +5337,21 @@ public class XposedInit implements IXposedHookLoadPackage {
                     }
                     hideWindowBlur();
                     float blurPx = 22.0f * density;
-                    if (mBlurNode == null) {
-                        mBlurNode = new RenderNode("RecentsCardBlur");
-                    }
-                    if (mLastRecW != w || mLastRecH != h || mLastBlurPx != blurPx) {
-                        mBlurNode.setPosition(0, 0, w, h);
-                        mBlurNode.setRenderEffect(RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP));
-                        mLastRecW = w;
-                        mLastRecH = h;
-                        mLastBlurPx = blurPx;
-                        mHasRecorded = false;
-                    }
-                    mTmpMatrix.reset();
-                    snapshotView.transformMatrixToGlobal(mTmpMatrix);
-                    host.transformMatrixToLocal(mTmpMatrix);
-                    mTmpMatrix.postTranslate(-b.left, -b.top);
-                    mTmpMatrix.getValues(mCurMatrixVals);
+                    RenderNode sharedNode = getOrRecordSnapshotBlurNode(snapshotView, blurPx, isDark);
+                    if (sharedNode != null) {
+                        mTmpMatrix.reset();
+                        snapshotView.transformMatrixToGlobal(mTmpMatrix);
+                        host.transformMatrixToLocal(mTmpMatrix);
 
-                    int snapId = System.identityHashCode(snapshotView);
-                    boolean matrixChanged = !mHasRecorded || mLastRecDark != isDark || mLastSnapId != snapId;
-                    if (!matrixChanged) {
-                        for (int mi = 0; mi < 9; mi++) {
-                            if (Math.abs(mCurMatrixVals[mi] - mLastMatrixVals[mi]) > 0.25f) {
-                                matrixChanged = true;
-                                break;
-                            }
-                        }
+                        int saveCount = (combinedAlpha < 0.99f)
+                                ? canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, alpha255)
+                                : canvas.save();
+                        canvas.concat(mTmpMatrix);
+                        canvas.drawRenderNode(sharedNode);
+                        canvas.restoreToCount(saveCount);
+                        drewInWindowBlur = true;
+                        mLastUsedWindowBlur = false;
                     }
-                    if (matrixChanged || !mBlurNode.hasDisplayList()) {
-                        Canvas rc = mBlurNode.beginRecording(w, h);
-                        rc.save();
-                        rc.drawColor(isDark ? 0xFF1A1A1A : 0xFFF2F2F2);
-                        rc.concat(mTmpMatrix);
-                        snapshotView.draw(rc);
-                        rc.restore();
-                        mBlurNode.endRecording();
-                        System.arraycopy(mCurMatrixVals, 0, mLastMatrixVals, 0, 9);
-                        mLastRecDark = isDark;
-                        mLastSnapId = snapId;
-                        mHasRecorded = true;
-                    }
-
-                    mBlurNode.setAlpha(combinedAlpha);
-                    canvas.save();
-                    canvas.translate(b.left, b.top);
-                    canvas.drawRenderNode(mBlurNode);
-                    canvas.restore();
-                    drewInWindowBlur = true;
-                    mLastUsedWindowBlur = false;
                 } catch (Throwable ignored) {}
             }
 
