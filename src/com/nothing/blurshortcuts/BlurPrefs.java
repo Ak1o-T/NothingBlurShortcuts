@@ -29,6 +29,17 @@ public final class BlurPrefs {
     public static final String KEY_RECENTS_CLEAR_ALL = "recents_clear_all";
     public static final String KEY_RECENTS_NO_MENU_DIM = "recents_no_menu_dim";
 
+    // App UI appearance & localization
+    public static final String KEY_APP_THEME = "app_theme";
+    public static final String THEME_SYSTEM = "system";
+    public static final String THEME_LIGHT = "light";
+    public static final String THEME_DARK = "dark";
+    public static final String THEME_MATERIAL = "material";
+    public static final String KEY_DARK_AMOLED = "dark_amoled";
+    public static final String KEY_MATERIAL_AMOLED = "material_amoled";
+    public static final String KEY_APP_LANGUAGE = "app_language";
+    public static final String LANG_SYSTEM = "system";
+
     public static final String[] ALL_KEYS = {
             KEY_LOCKSCREEN_SHORTCUTS,
             KEY_LOCKSCREEN_NOTIFICATIONS,
