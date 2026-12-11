@@ -249,6 +249,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static final int TAG_KEY_ORIG_BG_TINT = 0x7e0b911a;
     private static final int TAG_KEY_ORIG_ARROW_BG = 0x7e0b911b;
     private static final int TAG_KEY_SNAPSHOT_BLUR_NODE = 0x7e0b911c;
+    private static final int TAG_KEY_BG_REGISTERED = 0x7e0b911d;
     private static final Object NO_RIPPLE_SENTINEL = new Object();
     private static volatile boolean sLauncherInitialized = false;
 
@@ -1982,6 +1983,12 @@ public class XposedInit implements IXposedHookLoadPackage {
                     View bgView = (View) param.thisObject;
                     View parent = (View) bgView.getParent();
 
+                    // Guarantee recycled / re-attached grouped & standalone cards are always tracked
+                    if (!Boolean.TRUE.equals(bgView.getTag(TAG_KEY_BG_REGISTERED))) {
+                        sAllNotificationBackgrounds.add(bgView);
+                        bgView.setTag(TAG_KEY_BG_REGISTERED, Boolean.TRUE);
+                    }
+
                     // 1. One-time caching of sStatusBarStateController & sAmbientState if not yet set
                     if (sStatusBarStateController == null) {
                         try {
@@ -2551,6 +2558,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                             }
                         }
                         cleanupBlur(v);
+                        v.setTag(TAG_KEY_BG_REGISTERED, null);
                         sAllNotificationBackgrounds.remove(v);
                     }
                 }
@@ -4244,8 +4252,37 @@ public class XposedInit implements IXposedHookLoadPackage {
         Handler h = getMainHandler();
         if (h != null) {
             h.removeCallbacks(sWakeInvalidateRunnable);
+            h.removeCallbacks(sWakeInvalidateLateRunnable);
         }
         clearAllNotificationBlurs();
+    }
+
+    private static void refreshLockscreenFrostedDrawables(boolean recreate) {
+        synchronized (sAllNotificationBackgrounds) {
+            for (View bg : sAllNotificationBackgrounds) {
+                if (bg == null) continue;
+                if (recreate) {
+                    bg.setTag(TAG_KEY_FROSTED_DRAWABLE, null);
+                    bg.setTag(TAG_KEY_LAST_UI_MODE, null);
+                } else {
+                    Object fd = bg.getTag(TAG_KEY_FROSTED_DRAWABLE);
+                    if (fd != null) {
+                        if (completeTransitionNowMethod != null) {
+                            try { completeTransitionNowMethod.invoke(fd); } catch (Throwable ignored) {}
+                        }
+                        if (onThemeChangedMethod != null) {
+                            try { onThemeChangedMethod.invoke(fd); } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+                if (bg.isAttachedToWindow()) {
+                    try { bg.invalidate(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+        if (sNsslView != null) {
+            try { sNsslView.invalidate(); } catch (Throwable ignored) {}
+        }
     }
 
     private static final Runnable sWakeInvalidateRunnable = new Runnable() {
@@ -4267,7 +4304,20 @@ public class XposedInit implements IXposedHookLoadPackage {
                 if (sNsslView != null) {
                     sNsslView.setAlpha(1.0f);
                 }
-                invalidateNotificationStack();
+                refreshLockscreenFrostedDrawables(false);
+            }
+        }
+    };
+
+    private static final Runnable sWakeInvalidateLateRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (sScreenAwake && !sBouncerShowing && !sBouncerFullyShown && sStatusBarState == 1) {
+                sKeyguardAlpha = 1.0f;
+                if (sNsslView != null) {
+                    sNsslView.setAlpha(1.0f);
+                }
+                refreshLockscreenFrostedDrawables(true);
             }
         }
     };
@@ -4304,12 +4354,31 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (sNsslView != null) {
             sNsslView.setAlpha(1.0f);
         }
-        invalidateNotificationStack();
+
+        // Reset stale FrostedBackdropDrawable instances when waking from sleep so every standalone & grouped card refreshes cleanly
+        if (wasAsleep) {
+            Runnable resetTask = new Runnable() {
+                @Override
+                public void run() {
+                    refreshLockscreenFrostedDrawables(true);
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                resetTask.run();
+            } else {
+                Handler mh = getMainHandler();
+                if (mh != null) mh.postAtFrontOfQueue(resetTask);
+            }
+        } else {
+            invalidateNotificationStack();
+        }
 
         Handler h = getMainHandler();
         if (h != null) {
             h.removeCallbacks(sWakeInvalidateRunnable);
+            h.removeCallbacks(sWakeInvalidateLateRunnable);
             h.postDelayed(sWakeInvalidateRunnable, 120);
+            h.postDelayed(sWakeInvalidateLateRunnable, 320);
         }
     }
 
