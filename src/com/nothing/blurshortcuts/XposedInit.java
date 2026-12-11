@@ -4405,7 +4405,18 @@ public class XposedInit implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {}
         }
         if (color == 0 || (color >>> 24) > 0x80) {
-            color = isDark ? 0x44000000 : 0x38FFFFFF;
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    int base = ctx.getColor(isDark
+                            ? android.R.color.system_neutral1_900
+                            : android.R.color.system_neutral1_10);
+                    int alpha = isDark ? 0x62 : 0x52;
+                    color = (base & 0x00FFFFFF) | (alpha << 24);
+                } catch (Throwable ignored) {}
+            }
+            if (color == 0) {
+                color = isDark ? 0x5A18181B : 0x4CFFFFFF;
+            }
         }
 
         if (isDark) {
@@ -5766,8 +5777,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                 canvas.save();
                 canvas.clipPath(mPath);
 
-                // Frosted translucent Lucent plate (matches blurred glass tone cleanly over live app)
-                int baseGlass = isDark ? 0xD21F1F23 : 0xD6F4F4F7;
+                // Frosted translucent Lucent plate derived from notification tone (matches both Light & Dark themes)
+                int baseGlass = (getFrostedBackdropColor(ctx, isDark) & 0x00FFFFFF) | (isDark ? 0xCC000000 : 0xD2000000);
                 int tintA = Math.round(Color.alpha(baseGlass) * combinedAlpha);
                 if (tintA > 0) {
                     mTintPaint.setColor((baseGlass & 0x00FFFFFF) | (tintA << 24));
