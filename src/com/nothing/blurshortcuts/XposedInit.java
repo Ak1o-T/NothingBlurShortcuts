@@ -5889,9 +5889,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                 mBlurDrawable.draw(canvas);
             }
 
-            // 2. Authentic Nothing OS Lucent frosted tint
+            // 2. Authentic Nothing OS Lucent frosted tint (compensated for raw wallpaper punch-through on ClearAllButton)
             int frostedColor = getFrostedBackdropColor(ctx, isDark);
-            int tintA = Math.round(Color.alpha(frostedColor) * drawAlphaF);
+            int targetAlpha = isDark ? 0x7A : 0x64;
+            int tintA = Math.round(Math.max(Color.alpha(frostedColor), targetAlpha) * drawAlphaF);
             if (tintA > 0) {
                 mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
                 canvas.drawPath(mPath, mTintPaint);
