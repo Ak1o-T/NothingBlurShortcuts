@@ -20,14 +20,14 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Checks GitHub Releases for Ak1o-T/NothingBlurShortcuts, downloads the latest APK
+ * Checks GitHub Releases for Ak1o-T/NothingLayer, downloads the latest APK
  * with progress reporting, and installs it via root (`su -c pm install -r`) with a
  * fallback to Android's PackageInstaller session API.
  */
 public final class UpdateChecker {
 
     public static final String GITHUB_API_LATEST =
-            "https://api.github.com/repos/Ak1o-T/NothingBlurShortcuts/releases/latest";
+            "https://api.github.com/repos/Ak1o-T/NothingLayer/releases/latest";
 
     private UpdateChecker() {}
 
@@ -250,7 +250,7 @@ public final class UpdateChecker {
         conn.setConnectTimeout(12000);
         conn.setReadTimeout(20000);
         conn.setInstanceFollowRedirects(true);
-        conn.setRequestProperty("User-Agent", "NothingBlurShortcuts-Updater");
+        conn.setRequestProperty("User-Agent", "NothingLayer-Updater");
         return conn;
     }
 

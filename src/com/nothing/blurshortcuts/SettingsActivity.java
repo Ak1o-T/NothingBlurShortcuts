@@ -780,7 +780,7 @@ public class SettingsActivity extends Activity {
         titleCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView appTitle = new TextView(this);
-        appTitle.setText("NothingBlurShortcuts");
+        appTitle.setText("NothingLayer");
         appTitle.setTextColor(mPal.textPrimary);
         appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f);
         appTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1575,7 +1575,7 @@ public class SettingsActivity extends Activity {
         aboutRow.setPadding(dp(18), dp(16), dp(18), dp(16));
 
         TextView nameTv = new TextView(this);
-        nameTv.setText("NothingBlurShortcuts  v" + getVersionName());
+        nameTv.setText("NothingLayer  v" + getVersionName());
         nameTv.setTextColor(mPal.textPrimary);
         nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));

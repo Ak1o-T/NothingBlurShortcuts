@@ -5,7 +5,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Lightweight built-in localization for NothingBlurShortcuts Settings UI.
+ * Lightweight built-in localization for NothingLayer Settings UI.
  * Supports System auto-detection + 10 popular languages.
  */
 public final class AppStrings {

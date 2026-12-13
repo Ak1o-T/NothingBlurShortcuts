@@ -4,7 +4,7 @@ set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-echo "=== Building NothingBlurShortcuts LSPosed Module ==="
+echo "=== Building NothingLayer LSPosed Module ==="
 
 BUILD_ENV="${BUILD_ENV:-$DIR/build_env}"
 ANDROID_JAR="${ANDROID_JAR:-$BUILD_ENV/android.jar}"
@@ -66,6 +66,6 @@ echo "[5/5] Aligning & Signing APK..."
 cd bin
 "$JAVA_BIN" -jar "$SIGNER_JAR" -a unaligned.apk --allowResign -o .
 
-mv unaligned-aligned-debugSigned.apk NothingBlurShortcuts.apk
-rm -f unaligned.apk app-base.apk
-echo "=== Success! Output: bin/NothingBlurShortcuts.apk ==="
+mv unaligned-aligned-debugSigned.apk NothingLayer.apk
+rm -f unaligned.apk app-base.apk NothingBlurShortcuts.apk
+echo "=== Success! Output: bin/NothingLayer.apk ==="

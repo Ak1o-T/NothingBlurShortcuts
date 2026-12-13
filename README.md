@@ -1,10 +1,10 @@
-# NothingBlurShortcuts 🪟🔒✨
+# NothingLayer 🪟🔒✨
 
-[![Release](https://img.shields.io/github/v/release/Ak1o-T/NothingBlurShortcuts?style=for-the-badge&color=D71921)](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Ak1o-T/NothingLayer?style=for-the-badge&color=D71921)](https://github.com/Ak1o-T/NothingLayer/releases/latest)
 [![Nothing OS](https://img.shields.io/badge/Nothing%20OS-5.0-black?style=for-the-badge&logo=android)](https://nothing.tech)
 [![Android](https://img.shields.io/badge/Android-17-green?style=for-the-badge&logo=android)](https://nothing.tech)
 [![LSPosed](https://img.shields.io/badge/LSPosed-Supported-5C6BC0?style=for-the-badge)](https://github.com/LSPosed/LSPosed)
-[![GitHub Downloads](https://img.shields.io/github/downloads/Ak1o-T/NothingBlurShortcuts/total?style=for-the-badge)](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest)
+[![GitHub Downloads](https://img.shields.io/github/downloads/Ak1o-T/NothingLayer/total?style=for-the-badge)](https://github.com/Ak1o-T/NothingLayer/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 
 An all-in-one **Xposed / LSPosed** visual, motion, and usability module for **Nothing OS 5.0 (Android 17)** featuring authentic **Frosted Glass Wallpaper Blur**, a **built-in Live Icon Generator** (monochrome & color glass icons with per-app overrides), **41 individually toggleable tweaks** organized into 7 categories, an in-app **GitHub Releases updater**, and full **10-language localization**.
@@ -69,7 +69,7 @@ An all-in-one **Xposed / LSPosed** visual, motion, and usability module for **No
 
 ### Companion App Highlights
 - **7 animated category sheets** with per-category master switches and live counters.
-- **Built-in GitHub Releases Updater** (*Settings → About → Check for updates*): checks `Ak1o-T/NothingBlurShortcuts`, displays release notes, downloads with progress, and installs via root (`su -c pm install -r`) without wiping settings.
+- **Built-in GitHub Releases Updater** (*Settings → About → Check for updates*): checks `Ak1o-T/NothingLayer`, displays release notes, downloads with progress, and installs via root (`su -c pm install -r`) without wiping settings.
 - **4 themes** (System, Light, Dark / AMOLED, Material You / AMOLED) and **10 full languages** (`en`, `ru`, `uk`, `zh`, `de`, `es`, `fr`, `pt`, `ja`, `ko`).
 
 ---
@@ -87,9 +87,9 @@ Requires a Nothing smartphone running **Nothing OS 5.0 (Android 17)**:
 
 ## 🛠️ Installation
 
-1. Download `NothingBlurShortcuts.apk` from [GitHub Releases](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest) (or build with `./build.sh`).
+1. Download `NothingLayer.apk` from [GitHub Releases](https://github.com/Ak1o-T/NothingLayer/releases/latest) (or build with `./build.sh`).
 2. Install the APK on your device.
-3. Open **LSPosed / Vector Manager** → **Modules** → Enable **NothingBlurShortcuts**.
+3. Open **LSPosed / Vector Manager** → **Modules** → Enable **NothingLayer**.
 4. Verify the recommended module scope is checked:
    - `System Framework` (`android`) — for glass corners, no black flash, and zero-throttle haptics
    - `System UI` (`com.android.systemui`)
@@ -104,7 +104,7 @@ Requires a Nothing smartphone running **Nothing OS 5.0 (Android 17)**:
 ```bash
 ./build.sh
 ```
-Output signed APK: `bin/NothingBlurShortcuts.apk`.
+Output signed APK: `bin/NothingLayer.apk`.
 
 ---
 
@@ -193,9 +193,9 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 
 ## 🛠️ Установка
 
-1. Скачайте `NothingBlurShortcuts.apk` из [GitHub Releases](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest) или соберите через `./build.sh`.
+1. Скачайте `NothingLayer.apk` из [GitHub Releases](https://github.com/Ak1o-T/NothingLayer/releases/latest) или соберите через `./build.sh`.
 2. Установите APK на телефон.
-3. Откройте **LSPosed / Vector Manager** → **Модули** → Включите **NothingBlurShortcuts**.
+3. Откройте **LSPosed / Vector Manager** → **Модули** → Включите **NothingLayer**.
 4. Проверьте галочки в области действия (Scope):
    - `Система Android` (`android`)
    - `Интерфейс системы` (`com.android.systemui`)
@@ -210,7 +210,7 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 ```bash
 ./build.sh
 ```
-Готовый подписанный APK формируется по пути: `bin/NothingBlurShortcuts.apk`.
+Готовый подписанный APK формируется по пути: `bin/NothingLayer.apk`.
 
 ---
 

@@ -53,7 +53,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public class XposedInit implements IXposedHookLoadPackage {
 
-    private static final String TAG = "NothingBlurShortcuts";
+    private static final String TAG = "NothingLayer";
 
     private static Class<?> drawableClass;
     private static Method setClipRadiusMethod;
@@ -584,7 +584,7 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         if ("com.nothing.launcher".equals(lpparam.packageName)) {
             loadPrefsFromXSharedPreferences();
-            Log.e(TAG, "NothingBlurShortcuts handleLoadPackage in com.nothing.launcher");
+            Log.e(TAG, "NothingLayer handleLoadPackage in com.nothing.launcher");
             try {
                 XposedBridge.hookAllMethods(Application.class, "onCreate", new XC_MethodHook() {
                     @Override
@@ -638,7 +638,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
 
         loadPrefsFromXSharedPreferences();
-        Log.e(TAG, "NothingBlurShortcuts handleLoadPackage in com.android.systemui");
+        Log.e(TAG, "NothingLayer handleLoadPackage in com.android.systemui");
 
         try {
             XposedBridge.hookAllMethods(Application.class, "onCreate", new XC_MethodHook() {
