@@ -101,7 +101,8 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 
 - Licensed under the **Apache License 2.0** ([LICENSE](LICENSE)).
 - Uses [**DexKit**](https://github.com/LuckyPray/DexKit) (licensed under **Apache-2.0**) for resilient runtime bytecode discovery in obfuscated launcher builds.
-- Partly inspired by ideas from **NothingKit** and **AOSP**; all hooks, frosted glass rendering, icon generation, and UI are independently implemented in Java for NothingBlurShortcuts.
+- Some system tweaks and motion ideas are inspired by **NothingKit** and **AOSP**.
+- Built-in Live Icon Generator is inspired by **IconGen** (by linuxct).
 
 ---
 
@@ -187,4 +188,5 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 
 - Распространяется под лицензией **Apache License 2.0** ([LICENSE](LICENSE)).
 - Использует библиотеку [**DexKit**](https://github.com/LuckyPray/DexKit) (**Apache-2.0**) для надёжного поиска обфусцированных методов лаунчера.
-- Частично вдохновлено идеями из **NothingKit** и **AOSP**; все хуки, движок матового стекла, генератор иконок и интерфейс реализованы самостоятельно на Java.
+- Часть системных твиков и анимаций вдохновлена идеями из **NothingKit** и **AOSP**.
+- Встроенный генератор иконок вдохновлён проектом **IconGen** (от linuxct).
