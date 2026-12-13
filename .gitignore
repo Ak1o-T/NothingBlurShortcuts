@@ -5,3 +5,4 @@ bin/native/
 bin/*.idsig
 bin/*.png
 bin/*.xml
+build_env/
