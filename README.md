@@ -47,7 +47,7 @@ An all-in-one **Xposed / LSPosed** visual, motion, and usability module for **No
 3. **Notifications & Shade (4 tweaks):**
    - 120 FPS frosted glass floating Heads-Up notifications (while keeping the pulled-down notification shade 100% stock), smooth top drop-in/fly-out motion, smooth drag-to-floating-window transition, and smoother Quick Settings expand/collapse curves.
 4. **Icons & Folders (4 tweaks + Built-in Live Icon Generator):**
-   - Unified frosted glass icons on home screen, dock, folders, and 120 FPS drag-and-drop (previously separate in NothingBlurIcons — now built directly in!).
+   - Unified frosted glass icons on home screen, dock, folders, and 120 FPS drag-and-drop.
    - Built-in **Live Icon Generator** with Monochrome Glass / Color Glass / System modes, glyph scale slider, detail/cutout contrast, live preview, and per-app customization.
 5. **Launcher & Recents (9 tweaks):**
    - Frosted glass Recents app pill, dropdown menu (with clean reveal outline), and "Clear All" pill; no card dimming when opening the menu; wallpaper depth blur behind Recents & app transitions (powered by DexKit); fast App Drawer back gesture; one-handed edge thumb reach; lighter launcher main thread; and smoother `easeOutExpo` launcher animations.
@@ -142,7 +142,7 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 3. **Уведомления и шторка (4 функции):**
    - Всплывающие уведомления (HUN) с блюром 120 FPS (при этом сама шторка уведомлений остаётся полностью стоковой), плавный вылет сверху, плавное перетаскивание в плавающее окно и более мягкое раскрытие быстрых настроек.
 4. **Иконки и папки (4 функции + встроенный генератор иконок):**
-   - Живой блюр обоев под иконками рабочего стола, дока, папок и при перетаскивании 120 FPS (всё, что раньше было в отдельном NothingBlurIcons, теперь встроено внутрь!).
+   - Живой блюр обоев под иконками рабочего стола, дока, папок и при перетаскивании 120 FPS.
    - Встроенный **генератор иконок** (монохромное стекло, цветное стекло, системная), размер глифа, детализация и вырезы, живой предпросмотр и индивидуальные настройки для каждого приложения.
 5. **Лаунчер и Недавние (9 функций):**
    - Матовое стекло для таблетки приложения, выпадающего меню и кнопки «Очистить всё», отключение затемнения карточки при открытии меню, блюр фона в Недавних и переходах (через DexKit), быстрый жест «Назад» в меню приложений, дотягивание иконок одной рукой, разгрузка главного потока и плавные анимации лаунчера.
