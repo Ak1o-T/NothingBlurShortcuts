@@ -16,6 +16,22 @@ public final class BlurPrefs {
     // Lockscreen
     public static final String KEY_LOCKSCREEN_SHORTCUTS = "lockscreen_shortcuts";
     public static final String KEY_LOCKSCREEN_NOTIFICATIONS = "lockscreen_notifications";
+    public static final String KEY_LS_SHORTCUT_SPACING = "ls_shortcut_spacing";
+    public static final String KEY_LS_HIDE_NAV_HANDLE = "ls_hide_nav_handle";
+    public static final String KEY_LS_UNLOCK_SOUND_ONCE = "ls_unlock_sound_once";
+    public static final String KEY_LS_KEEP_WALLPAPER = "ls_keep_wallpaper";
+    public static final String KEY_LS_MEDIA_SPACING = "ls_media_spacing";
+    public static final String KEY_LS_WIDGET_AOD_CROSSFADE = "ls_widget_aod_crossfade";
+    public static final String KEY_LS_UNLOCK_ZOOM = "ls_unlock_zoom";
+    public static final String KEY_LS_WAKE_ANIM = "ls_wake_anim";
+
+    // PIN Screen / Bouncer
+    public static final String KEY_BOUNCER_MSG_SIZE = "bouncer_msg_size";
+    public static final String KEY_BOUNCER_PIN_PAD = "bouncer_pin_pad";
+    public static final String KEY_BOUNCER_PIN_DOTS = "bouncer_pin_dots";
+    public static final String KEY_BOUNCER_EMERGENCY = "bouncer_emergency";
+    public static final String KEY_BOUNCER_SWIPE = "bouncer_swipe";
+    public static final String KEY_AOD_WAKE_LEAN = "aod_wake_lean";
 
     // Heads-Up Notifications (HUN)
     public static final String KEY_HUN_BLUR = "hun_blur";
@@ -28,6 +44,46 @@ public final class BlurPrefs {
     public static final String KEY_RECENTS_MENU = "recents_menu";
     public static final String KEY_RECENTS_CLEAR_ALL = "recents_clear_all";
     public static final String KEY_RECENTS_NO_MENU_DIM = "recents_no_menu_dim";
+
+    // Home Screen & Folder Icons Blur (Nothing Launcher)
+    public static final String KEY_ICONS_WORKSPACE_BLUR = "icons_workspace_blur";
+    public static final String KEY_ICONS_FOLDER_BLUR = "icons_folder_blur";
+    public static final String KEY_ICONS_DRAG_BLUR = "icons_drag_blur";
+    public static final String KEY_ICONS_ALL_APPS_MONO = "icons_all_apps_mono";
+
+    // Polish, Transitions & Animations
+    public static final String KEY_APP_TRANSITION_BLUR = "app_transition_blur";
+    public static final String KEY_HUN_FLY = "hun_fly";
+    public static final String KEY_VOLUME_MOTION = "volume_motion";
+    public static final String KEY_GLASS_CORNER_RADIUS = "glass_corner_radius";
+    public static final String KEY_NOTIF_POPUP_EXPO = "notif_popup_expo";
+    public static final String KEY_SHADE_QS_EXPO = "shade_qs_expo";
+    public static final String KEY_DRAWER_BACK = "drawer_back";
+    public static final String KEY_THUMB_REACH = "thumb_reach";
+    public static final String KEY_LAUNCHER_GESTURE_LEAN = "launcher_gesture_lean";
+    public static final String KEY_LAUNCHER_ANIM_EXPO = "launcher_anim_expo";
+
+    // Navigation
+    public static final String KEY_NAV_HANDLE_WIDTH = "nav_handle_width";
+    public static final String KEY_NAV_HANDLE_FOLLOW = "nav_handle_follow";
+    public static final String KEY_BACK_GESTURE_AOSP = "back_gesture_aosp";
+    public static final String KEY_IME_HIDE_BUTTON = "ime_hide_button";
+    public static final String KEY_HAPTIC_NO_THROTTLE = "haptic_no_throttle";
+
+    // Built-in Live Icon Generator
+    public static final String KEY_ICON_GEN_ENABLED = "icon_gen_enabled";
+    public static final String KEY_ICON_GEN_STYLE = "icon_gen_style";
+    public static final String KEY_ICON_GEN_SCALE = "icon_gen_scale";
+    public static final String KEY_ICON_GEN_CONTRAST = "icon_gen_contrast";
+    public static final String KEY_ICON_GEN_OVERRIDES = "icon_gen_overrides";
+
+    public static final String ICON_STYLE_MONOCHROME = "monochrome";
+    public static final String ICON_STYLE_COLOR_GLASS = "color_glass";
+    public static final String ICON_STYLE_SYSTEM = "system";
+    public static final String ICON_STYLE_DEFAULT = "default";
+
+    public static final int DEFAULT_ICON_GEN_SCALE = 100;     // 70..130 (%)
+    public static final int DEFAULT_ICON_GEN_CONTRAST = 50;   // 0..100 (%)
 
     // App UI appearance & localization
     public static final String KEY_APP_THEME = "app_theme";
@@ -43,12 +99,45 @@ public final class BlurPrefs {
     public static final String[] ALL_KEYS = {
             KEY_LOCKSCREEN_SHORTCUTS,
             KEY_LOCKSCREEN_NOTIFICATIONS,
+            KEY_LS_SHORTCUT_SPACING,
+            KEY_LS_HIDE_NAV_HANDLE,
+            KEY_LS_UNLOCK_SOUND_ONCE,
+            KEY_LS_KEEP_WALLPAPER,
+            KEY_LS_MEDIA_SPACING,
+            KEY_LS_WIDGET_AOD_CROSSFADE,
+            KEY_LS_UNLOCK_ZOOM,
+            KEY_LS_WAKE_ANIM,
+            KEY_BOUNCER_MSG_SIZE,
+            KEY_BOUNCER_PIN_PAD,
+            KEY_BOUNCER_PIN_DOTS,
+            KEY_BOUNCER_EMERGENCY,
+            KEY_BOUNCER_SWIPE,
+            KEY_AOD_WAKE_LEAN,
             KEY_HUN_BLUR,
             KEY_VOLUME_BLUR,
             KEY_RECENTS_PILL,
             KEY_RECENTS_MENU,
             KEY_RECENTS_CLEAR_ALL,
-            KEY_RECENTS_NO_MENU_DIM
+            KEY_RECENTS_NO_MENU_DIM,
+            KEY_ICONS_WORKSPACE_BLUR,
+            KEY_ICONS_FOLDER_BLUR,
+            KEY_ICONS_DRAG_BLUR,
+            KEY_ICONS_ALL_APPS_MONO,
+            KEY_APP_TRANSITION_BLUR,
+            KEY_HUN_FLY,
+            KEY_VOLUME_MOTION,
+            KEY_GLASS_CORNER_RADIUS,
+            KEY_NOTIF_POPUP_EXPO,
+            KEY_SHADE_QS_EXPO,
+            KEY_DRAWER_BACK,
+            KEY_THUMB_REACH,
+            KEY_LAUNCHER_GESTURE_LEAN,
+            KEY_LAUNCHER_ANIM_EXPO,
+            KEY_NAV_HANDLE_WIDTH,
+            KEY_NAV_HANDLE_FOLLOW,
+            KEY_BACK_GESTURE_AOSP,
+            KEY_IME_HIDE_BUTTON,
+            KEY_HAPTIC_NO_THROTTLE
     };
 
     private BlurPrefs() {}
@@ -74,14 +163,19 @@ public final class BlurPrefs {
     }
 
     /**
-     * Broadcasts all current boolean flags so SystemUI and Nothing Launcher update immediately
-     * without requiring a reboot.
+     * Broadcasts all current flags and icon generator settings so SystemUI and Nothing Launcher
+     * update immediately without requiring a reboot.
      */
     public static void broadcastAll(Context ctx, SharedPreferences sp) {
         Intent intent = new Intent(ACTION_PREFS_CHANGED);
         for (String key : ALL_KEYS) {
             intent.putExtra(key, sp.getBoolean(key, true));
         }
+        intent.putExtra(KEY_ICON_GEN_ENABLED, sp.getBoolean(KEY_ICON_GEN_ENABLED, true));
+        intent.putExtra(KEY_ICON_GEN_STYLE, sp.getString(KEY_ICON_GEN_STYLE, ICON_STYLE_MONOCHROME));
+        intent.putExtra(KEY_ICON_GEN_SCALE, sp.getInt(KEY_ICON_GEN_SCALE, DEFAULT_ICON_GEN_SCALE));
+        intent.putExtra(KEY_ICON_GEN_CONTRAST, sp.getInt(KEY_ICON_GEN_CONTRAST, DEFAULT_ICON_GEN_CONTRAST));
+        intent.putExtra(KEY_ICON_GEN_OVERRIDES, sp.getString(KEY_ICON_GEN_OVERRIDES, ""));
         try {
             ctx.sendBroadcast(intent);
         } catch (Throwable ignored) {}
