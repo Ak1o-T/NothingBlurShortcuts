@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back translucent glass tile: (30, 30) .. (66, 66), r=10 -->
+    <path
+        android:fillColor="#2EFFFFFF"
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="1.4"
+        android:pathData="M40,30 L56,30 A10,10 0 0,1 66,40 L66,56 A10,10 0 0,1 56,66 L40,66 A10,10 0 0,1 30,56 L30,40 A10,10 0 0,1 40,30 Z" />
+
+    <!-- Soft drop shadow behind front glass tile for depth -->
+    <path
+        android:fillColor="#55000000"
+        android:pathData="M53,44 L69,44 A10,10 0 0,1 79,54 L79,70 A10,10 0 0,1 69,80 L53,80 A10,10 0 0,1 43,70 L43,54 A10,10 0 0,1 53,44 Z" />
+
+    <!-- Front frosted glass tile: (42, 42) .. (78, 78), r=10 -->
+    <path android:pathData="M52,42 L68,42 A10,10 0 0,1 78,52 L78,68 A10,10 0 0,1 68,78 L52,78 A10,10 0 0,1 42,68 L42,52 A10,10 0 0,1 52,42 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="42"
+                android:startY="42"
+                android:endX="78"
+                android:endY="78"
+                android:type="linear">
+                <item android:offset="0" android:color="#EBFFFFFF" />
+                <item android:offset="0.55" android:color="#C2E6ECF5" />
+                <item android:offset="1" android:color="#8AC4D0E2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Specular glass edge highlight on front tile -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#E6FFFFFF"
+        android:strokeWidth="1.5"
+        android:pathData="M52,42.75 L68,42.75 A9.25,9.25 0 0,1 77.25,52 L77.25,68 A9.25,9.25 0 0,1 68,77.25 L52,77.25 A9.25,9.25 0 0,1 42.75,68 L42.75,52 A9.25,9.25 0 0,1 52,42.75 Z" />
+
+    <!-- Signature Nothing Red dot accent inside top-right corner of front glass tile -->
+    <path
+        android:fillColor="#FFD71921"
+        android:pathData="M68,52 m-3.6,0 a3.6,3.6 0 1,1 7.2,0 a3.6,3.6 0 1,1 -7.2,0" />
+</vector>

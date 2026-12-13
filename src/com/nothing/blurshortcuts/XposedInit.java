@@ -71,7 +71,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile int lastUiMode = -1;
 
     // Status Bar & Shade State tracking
-    private static volatile Context sAppContext = null;
+    static volatile Context sAppContext = null;
     private static volatile View sNsslView = null;
     private static volatile View sKeyguardRootView = null;
     private static volatile float sKeyguardAlpha = 1.0f;
@@ -333,6 +333,44 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile boolean sPrefRecentsMenu = true;
     private static volatile boolean sPrefRecentsClearAll = true;
     private static volatile boolean sPrefRecentsNoMenuDim = true;
+    private static volatile boolean sPrefIconsWorkspaceBlur = true;
+    private static volatile boolean sPrefIconsFolderBlur = true;
+    private static volatile boolean sPrefIconsDragBlur = true;
+    private static volatile boolean sPrefIconsAllAppsMono = true;
+    private static volatile boolean sPrefIconGenEnabled = true;
+    private static volatile String sPrefIconGenStyle = BlurPrefs.ICON_STYLE_MONOCHROME;
+    private static volatile int sPrefIconGenScale = BlurPrefs.DEFAULT_ICON_GEN_SCALE;
+    private static volatile int sPrefIconGenContrast = BlurPrefs.DEFAULT_ICON_GEN_CONTRAST;
+    private static volatile String sPrefIconGenOverrides = "";
+    private static volatile boolean sPrefAppTransitionBlur = true;
+    private static volatile boolean sPrefHunFly = true;
+    private static volatile boolean sPrefVolumeMotion = true;
+    private static volatile boolean sPrefGlassCornerRadius = true;
+    private static volatile boolean sPrefNotifPopupExpo = true;
+    private static volatile boolean sPrefShadeQsExpo = true;
+    private static volatile boolean sPrefDrawerBack = true;
+    private static volatile boolean sPrefThumbReach = true;
+    private static volatile boolean sPrefLauncherGestureLean = true;
+    private static volatile boolean sPrefLauncherAnimExpo = true;
+    private static volatile boolean sPrefNavHandleWidth = true;
+    private static volatile boolean sPrefNavHandleFollow = true;
+    private static volatile boolean sPrefBackGestureAosp = true;
+    private static volatile boolean sPrefImeHideButton = true;
+    private static volatile boolean sPrefHapticNoThrottle = true;
+    private static volatile boolean sPrefLsShortcutSpacing = true;
+    private static volatile boolean sPrefLsHideNavHandle = true;
+    private static volatile boolean sPrefLsUnlockSoundOnce = true;
+    private static volatile boolean sPrefLsKeepWallpaper = true;
+    private static volatile boolean sPrefLsMediaSpacing = true;
+    private static volatile boolean sPrefLsWidgetAodCrossfade = true;
+    private static volatile boolean sPrefLsUnlockZoom = true;
+    private static volatile boolean sPrefLsWakeAnim = true;
+    private static volatile boolean sPrefBouncerMsgSize = true;
+    private static volatile boolean sPrefBouncerPinPad = true;
+    private static volatile boolean sPrefBouncerPinDots = true;
+    private static volatile boolean sPrefBouncerEmergency = true;
+    private static volatile boolean sPrefBouncerSwipe = true;
+    private static volatile boolean sPrefAodWakeLean = true;
     private static volatile boolean sPrefsReceiverRegistered = false;
     private static final Set<View> sRecentsStyledViews =
             Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
@@ -354,6 +392,68 @@ public class XposedInit implements IXposedHookLoadPackage {
             sPrefRecentsMenu = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_MENU, true);
             sPrefRecentsClearAll = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_CLEAR_ALL, true);
             sPrefRecentsNoMenuDim = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_NO_MENU_DIM, true);
+            sPrefIconsWorkspaceBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_ICONS_WORKSPACE_BLUR, true);
+            sPrefIconsFolderBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_ICONS_FOLDER_BLUR, true);
+            sPrefIconsDragBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_ICONS_DRAG_BLUR, true);
+            sPrefIconsAllAppsMono = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_ICONS_ALL_APPS_MONO, true);
+            sPrefIconGenEnabled = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_ICON_GEN_ENABLED, true);
+            try {
+                Object st = XposedHelpers.callMethod(xsp, "getString", BlurPrefs.KEY_ICON_GEN_STYLE, BlurPrefs.ICON_STYLE_MONOCHROME);
+                if (st instanceof String) sPrefIconGenStyle = (String) st;
+            } catch (Throwable ignored) {}
+            try {
+                sPrefIconGenScale = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_ICON_GEN_SCALE, BlurPrefs.DEFAULT_ICON_GEN_SCALE);
+            } catch (Throwable ignored) {}
+            try {
+                sPrefIconGenContrast = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_ICON_GEN_CONTRAST, BlurPrefs.DEFAULT_ICON_GEN_CONTRAST);
+            } catch (Throwable ignored) {}
+            try {
+                Object ov = XposedHelpers.callMethod(xsp, "getString", BlurPrefs.KEY_ICON_GEN_OVERRIDES, "");
+                if (ov instanceof String) sPrefIconGenOverrides = (String) ov;
+            } catch (Throwable ignored) {}
+            sPrefAppTransitionBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_APP_TRANSITION_BLUR, true);
+            sPrefHunFly = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_HUN_FLY, true);
+            sPrefVolumeMotion = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_VOLUME_MOTION, true);
+            sPrefGlassCornerRadius = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_GLASS_CORNER_RADIUS, true);
+            sPrefNotifPopupExpo = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_NOTIF_POPUP_EXPO, true);
+            sPrefShadeQsExpo = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_SHADE_QS_EXPO, true);
+            sPrefDrawerBack = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_DRAWER_BACK, true);
+            sPrefThumbReach = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_THUMB_REACH, true);
+            sPrefLauncherGestureLean = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LAUNCHER_GESTURE_LEAN, true);
+            sPrefLauncherAnimExpo = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LAUNCHER_ANIM_EXPO, true);
+            sPrefNavHandleWidth = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_NAV_HANDLE_WIDTH, true);
+            sPrefNavHandleFollow = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_NAV_HANDLE_FOLLOW, true);
+            sPrefBackGestureAosp = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_BACK_GESTURE_AOSP, true);
+            sPrefImeHideButton = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_IME_HIDE_BUTTON, true);
+            sPrefLsShortcutSpacing = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_SHORTCUT_SPACING, true);
+            sPrefLsHideNavHandle = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_HIDE_NAV_HANDLE, true);
+            sPrefLsUnlockSoundOnce = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_UNLOCK_SOUND_ONCE, true);
+            sPrefLsKeepWallpaper = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_KEEP_WALLPAPER, true);
+            sPrefLsMediaSpacing = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_MEDIA_SPACING, true);
+            sPrefLsWidgetAodCrossfade = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_WIDGET_AOD_CROSSFADE, true);
+            sPrefLsUnlockZoom = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_UNLOCK_ZOOM, true);
+            sPrefLsWakeAnim = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LS_WAKE_ANIM, true);
+            sPrefBouncerMsgSize = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_BOUNCER_MSG_SIZE, true);
+            sPrefBouncerPinPad = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_BOUNCER_PIN_PAD, true);
+            sPrefBouncerPinDots = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_BOUNCER_PIN_DOTS, true);
+            sPrefBouncerEmergency = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_BOUNCER_EMERGENCY, true);
+            sPrefBouncerSwipe = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_BOUNCER_SWIPE, true);
+            sPrefAodWakeLean = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_AOD_WAKE_LEAN, true);
+            sPrefHapticNoThrottle = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_HAPTIC_NO_THROTTLE, true);
+            MotionHooks.updatePrefs(sPrefAppTransitionBlur, sPrefHunFly, sPrefVolumeMotion, sPrefGlassCornerRadius,
+                    sPrefNotifPopupExpo, sPrefShadeQsExpo, sPrefHapticNoThrottle);
+            LauncherUxHooks.updatePrefs(sPrefDrawerBack, sPrefThumbReach);
+            LauncherPerfAndAnimHooks.updatePrefs(sPrefLauncherGestureLean, sPrefLauncherAnimExpo);
+            NavigationHooks.updatePrefs(sPrefNavHandleWidth, sPrefNavHandleFollow, sPrefBackGestureAosp, sPrefImeHideButton);
+            LockscreenHooks.updatePrefs(sPrefLsShortcutSpacing, sPrefLsHideNavHandle, sPrefLsUnlockSoundOnce,
+                    sPrefLsKeepWallpaper, sPrefLsMediaSpacing);
+            LockscreenAnimHooks.updatePrefs(sPrefLsWidgetAodCrossfade, sPrefLsUnlockZoom, sPrefLsWakeAnim);
+            BouncerHooks.updatePrefs(sPrefBouncerMsgSize, sPrefBouncerPinPad, sPrefBouncerPinDots,
+                    sPrefBouncerEmergency, sPrefBouncerSwipe, sPrefAodWakeLean);
+            IconsBlurHook.updatePrefs(
+                    sPrefIconsWorkspaceBlur, sPrefIconsFolderBlur, sPrefIconsDragBlur, sPrefIconsAllAppsMono,
+                    sPrefIconGenEnabled, sPrefIconGenStyle, sPrefIconGenScale, sPrefIconGenContrast, sPrefIconGenOverrides
+            );
         } catch (Throwable ignored) {}
     }
 
@@ -376,6 +476,62 @@ public class XposedInit implements IXposedHookLoadPackage {
                         sPrefRecentsMenu = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_MENU, sPrefRecentsMenu);
                         sPrefRecentsClearAll = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_CLEAR_ALL, sPrefRecentsClearAll);
                         sPrefRecentsNoMenuDim = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_NO_MENU_DIM, sPrefRecentsNoMenuDim);
+                        sPrefIconsWorkspaceBlur = intent.getBooleanExtra(BlurPrefs.KEY_ICONS_WORKSPACE_BLUR, sPrefIconsWorkspaceBlur);
+                        sPrefIconsFolderBlur = intent.getBooleanExtra(BlurPrefs.KEY_ICONS_FOLDER_BLUR, sPrefIconsFolderBlur);
+                        sPrefIconsDragBlur = intent.getBooleanExtra(BlurPrefs.KEY_ICONS_DRAG_BLUR, sPrefIconsDragBlur);
+                        sPrefIconsAllAppsMono = intent.getBooleanExtra(BlurPrefs.KEY_ICONS_ALL_APPS_MONO, sPrefIconsAllAppsMono);
+                        sPrefIconGenEnabled = intent.getBooleanExtra(BlurPrefs.KEY_ICON_GEN_ENABLED, sPrefIconGenEnabled);
+                        String newStyle = intent.getStringExtra(BlurPrefs.KEY_ICON_GEN_STYLE);
+                        if (newStyle != null) sPrefIconGenStyle = newStyle;
+                        sPrefIconGenScale = intent.getIntExtra(BlurPrefs.KEY_ICON_GEN_SCALE, sPrefIconGenScale);
+                        sPrefIconGenContrast = intent.getIntExtra(BlurPrefs.KEY_ICON_GEN_CONTRAST, sPrefIconGenContrast);
+                        String newOv = intent.getStringExtra(BlurPrefs.KEY_ICON_GEN_OVERRIDES);
+                        if (newOv != null) sPrefIconGenOverrides = newOv;
+                        sPrefAppTransitionBlur = intent.getBooleanExtra(BlurPrefs.KEY_APP_TRANSITION_BLUR, sPrefAppTransitionBlur);
+                        sPrefHunFly = intent.getBooleanExtra(BlurPrefs.KEY_HUN_FLY, sPrefHunFly);
+                        sPrefVolumeMotion = intent.getBooleanExtra(BlurPrefs.KEY_VOLUME_MOTION, sPrefVolumeMotion);
+                        sPrefGlassCornerRadius = intent.getBooleanExtra(BlurPrefs.KEY_GLASS_CORNER_RADIUS, sPrefGlassCornerRadius);
+                        sPrefNotifPopupExpo = intent.getBooleanExtra(BlurPrefs.KEY_NOTIF_POPUP_EXPO, sPrefNotifPopupExpo);
+                        sPrefShadeQsExpo = intent.getBooleanExtra(BlurPrefs.KEY_SHADE_QS_EXPO, sPrefShadeQsExpo);
+                        sPrefDrawerBack = intent.getBooleanExtra(BlurPrefs.KEY_DRAWER_BACK, sPrefDrawerBack);
+                        sPrefThumbReach = intent.getBooleanExtra(BlurPrefs.KEY_THUMB_REACH, sPrefThumbReach);
+                        sPrefLauncherGestureLean = intent.getBooleanExtra(BlurPrefs.KEY_LAUNCHER_GESTURE_LEAN, sPrefLauncherGestureLean);
+                        sPrefLauncherAnimExpo = intent.getBooleanExtra(BlurPrefs.KEY_LAUNCHER_ANIM_EXPO, sPrefLauncherAnimExpo);
+                        sPrefNavHandleWidth = intent.getBooleanExtra(BlurPrefs.KEY_NAV_HANDLE_WIDTH, sPrefNavHandleWidth);
+                        sPrefNavHandleFollow = intent.getBooleanExtra(BlurPrefs.KEY_NAV_HANDLE_FOLLOW, sPrefNavHandleFollow);
+                        sPrefBackGestureAosp = intent.getBooleanExtra(BlurPrefs.KEY_BACK_GESTURE_AOSP, sPrefBackGestureAosp);
+                        sPrefImeHideButton = intent.getBooleanExtra(BlurPrefs.KEY_IME_HIDE_BUTTON, sPrefImeHideButton);
+                        sPrefLsShortcutSpacing = intent.getBooleanExtra(BlurPrefs.KEY_LS_SHORTCUT_SPACING, sPrefLsShortcutSpacing);
+                        sPrefLsHideNavHandle = intent.getBooleanExtra(BlurPrefs.KEY_LS_HIDE_NAV_HANDLE, sPrefLsHideNavHandle);
+                        sPrefLsUnlockSoundOnce = intent.getBooleanExtra(BlurPrefs.KEY_LS_UNLOCK_SOUND_ONCE, sPrefLsUnlockSoundOnce);
+                        sPrefLsKeepWallpaper = intent.getBooleanExtra(BlurPrefs.KEY_LS_KEEP_WALLPAPER, sPrefLsKeepWallpaper);
+                        sPrefLsMediaSpacing = intent.getBooleanExtra(BlurPrefs.KEY_LS_MEDIA_SPACING, sPrefLsMediaSpacing);
+                        sPrefLsWidgetAodCrossfade = intent.getBooleanExtra(BlurPrefs.KEY_LS_WIDGET_AOD_CROSSFADE, sPrefLsWidgetAodCrossfade);
+                        sPrefLsUnlockZoom = intent.getBooleanExtra(BlurPrefs.KEY_LS_UNLOCK_ZOOM, sPrefLsUnlockZoom);
+                        sPrefLsWakeAnim = intent.getBooleanExtra(BlurPrefs.KEY_LS_WAKE_ANIM, sPrefLsWakeAnim);
+                        sPrefBouncerMsgSize = intent.getBooleanExtra(BlurPrefs.KEY_BOUNCER_MSG_SIZE, sPrefBouncerMsgSize);
+                        sPrefBouncerPinPad = intent.getBooleanExtra(BlurPrefs.KEY_BOUNCER_PIN_PAD, sPrefBouncerPinPad);
+                        sPrefBouncerPinDots = intent.getBooleanExtra(BlurPrefs.KEY_BOUNCER_PIN_DOTS, sPrefBouncerPinDots);
+                        sPrefBouncerEmergency = intent.getBooleanExtra(BlurPrefs.KEY_BOUNCER_EMERGENCY, sPrefBouncerEmergency);
+                        sPrefBouncerSwipe = intent.getBooleanExtra(BlurPrefs.KEY_BOUNCER_SWIPE, sPrefBouncerSwipe);
+                        sPrefAodWakeLean = intent.getBooleanExtra(BlurPrefs.KEY_AOD_WAKE_LEAN, sPrefAodWakeLean);
+                        sPrefHapticNoThrottle = intent.getBooleanExtra(BlurPrefs.KEY_HAPTIC_NO_THROTTLE, sPrefHapticNoThrottle);
+                        MotionHooks.updatePrefs(sPrefAppTransitionBlur, sPrefHunFly, sPrefVolumeMotion, sPrefGlassCornerRadius,
+                                sPrefNotifPopupExpo, sPrefShadeQsExpo, sPrefHapticNoThrottle);
+                        LauncherUxHooks.updatePrefs(sPrefDrawerBack, sPrefThumbReach);
+                        LauncherPerfAndAnimHooks.updatePrefs(sPrefLauncherGestureLean, sPrefLauncherAnimExpo);
+                        NavigationHooks.updatePrefs(sPrefNavHandleWidth, sPrefNavHandleFollow, sPrefBackGestureAosp, sPrefImeHideButton);
+                        LockscreenHooks.updatePrefs(sPrefLsShortcutSpacing, sPrefLsHideNavHandle, sPrefLsUnlockSoundOnce,
+                                sPrefLsKeepWallpaper, sPrefLsMediaSpacing);
+                        LockscreenAnimHooks.updatePrefs(sPrefLsWidgetAodCrossfade, sPrefLsUnlockZoom, sPrefLsWakeAnim);
+                        BouncerHooks.updatePrefs(sPrefBouncerMsgSize, sPrefBouncerPinPad, sPrefBouncerPinDots,
+                                sPrefBouncerEmergency, sPrefBouncerSwipe, sPrefAodWakeLean);
+                        try {
+                            IconsBlurHook.updatePrefs(
+                                    sPrefIconsWorkspaceBlur, sPrefIconsFolderBlur, sPrefIconsDragBlur, sPrefIconsAllAppsMono,
+                                    sPrefIconGenEnabled, sPrefIconGenStyle, sPrefIconGenScale, sPrefIconGenContrast, sPrefIconGenOverrides
+                            );
+                        } catch (Throwable ignored) {}
                         // Trigger immediate visual refresh in whichever process received the broadcast
                         try { invalidateNotificationStack(); } catch (Throwable ignored) {}
                         try {
@@ -413,6 +569,19 @@ public class XposedInit implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
+        if ("android".equals(lpparam.packageName)) {
+            loadPrefsFromXSharedPreferences();
+            MotionHooks.initGlassCornerRadius(lpparam.classLoader);
+            MotionHooks.initHapticNoThrottle(lpparam.classLoader);
+            LockscreenHooks.initSystemServer(lpparam.classLoader);
+            return;
+        }
+
+        if ("space.linuxct.nothing.icongen".equals(lpparam.packageName)) {
+            IconsBlurHook.hookIconGen(lpparam);
+            return;
+        }
+
         if ("com.nothing.launcher".equals(lpparam.packageName)) {
             loadPrefsFromXSharedPreferences();
             Log.e(TAG, "NothingBlurShortcuts handleLoadPackage in com.nothing.launcher");
@@ -423,17 +592,48 @@ public class XposedInit implements IXposedHookLoadPackage {
                         Application app = (Application) param.thisObject;
                         if (app != null && "com.nothing.launcher".equals(app.getPackageName())) {
                             sAppContext = app;
+                            loadPrefsFromXSharedPreferences();
                             ensurePrefsReceiverRegistered(app);
                             initLauncher(app.getClassLoader());
+                            IconsBlurHook.initLauncher(app.getClassLoader());
+                            MotionHooks.initLauncherTransitionBlur(app.getClassLoader());
+                            MotionHooks.initGlassCornerRadius(app.getClassLoader());
+                            LockscreenHooks.initLauncher(app.getClassLoader());
+                            LauncherUxHooks.initLauncher(app.getClassLoader());
+                            LauncherPerfAndAnimHooks.initLauncher(app, app.getClassLoader());
+                            NavigationHooks.initLauncher(app.getClassLoader());
                         }
                     }
                 });
             } catch (Throwable ignored) {}
             initLauncher(lpparam.classLoader);
+            IconsBlurHook.initLauncher(lpparam.classLoader);
+            MotionHooks.initLauncherTransitionBlur(lpparam.classLoader);
+            MotionHooks.initGlassCornerRadius(lpparam.classLoader);
+            LockscreenHooks.initLauncher(lpparam.classLoader);
+            LauncherUxHooks.initLauncher(lpparam.classLoader);
+            LauncherPerfAndAnimHooks.initLauncher(sAppContext, lpparam.classLoader);
+            NavigationHooks.initLauncher(lpparam.classLoader);
             return;
         }
 
         if (!lpparam.packageName.equals("com.android.systemui")) {
+            // Any keyboard / IME app added to LSPosed scope gets the hide-keyboard button hook
+            final String imePkg = lpparam.packageName;
+            loadPrefsFromXSharedPreferences();
+            try {
+                XposedBridge.hookAllMethods(Application.class, "onCreate", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        Application app = (Application) param.thisObject;
+                        if (app != null && imePkg.equals(app.getPackageName())) {
+                            loadPrefsFromXSharedPreferences();
+                            ensurePrefsReceiverRegistered(app);
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {}
+            NavigationHooks.initIme(lpparam.classLoader);
             return;
         }
 
@@ -468,6 +668,15 @@ public class XposedInit implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
             return;
         }
+        MotionHooks.initVolumeMotion(cl);
+        MotionHooks.initHunFly(cl);
+        MotionHooks.initGlassCornerRadius(cl);
+        MotionHooks.initNotificationPopUpExpo(cl);
+        MotionHooks.initShadeQsExpo(cl);
+        LockscreenHooks.initSystemUI(cl, sAppContext);
+        LockscreenAnimHooks.initSystemUI(cl);
+        BouncerHooks.initSystemUI(cl);
+        NavigationHooks.initSystemUI(cl);
 
         // 1. Enable SystemUI Lockscreen Blur Feature Flags
         try {
@@ -932,7 +1141,9 @@ public class XposedInit implements IXposedHookLoadPackage {
             Class<?> ringerBinderCls = cl.loadClass("com.android.systemui.volume.dialog.ringer.ui.binder.VolumeDialogRingerViewBinder");
             for (Method m : ringerBinderCls.getDeclaredMethods()) {
                 m.setAccessible(true);
-                if (m.getName().equals("updateBackground") || m.getName().equals("bind") || m.getName().equals("setIsBlurSupported")) {
+                String mn = m.getName();
+                if (mn.equals("updateBackground") || mn.equals("bind") || mn.equals("setIsBlurSupported")
+                        || mn.equals("applyCorners") || mn.contains("Background") || mn.contains("Blur")) {
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) throws Throwable {
@@ -2881,21 +3092,40 @@ public class XposedInit implements IXposedHookLoadPackage {
                             capsuleView.setBackground(bcd);
                             synchronized (sVolumeStyledViews) { sVolumeStyledViews.add(capsuleView); }
 
-                            // Sync blur & tint visibility/alpha with parent container reveal animation
+                            // Sync blur & tint visibility/alpha with parent container reveal animation,
+                            // re-apply automatically if SystemUI replaces the background (e.g. ringer mode switch),
                             // and suppress pre-layout placeholder flash (e.g. 241px button-sized state before slider expands)
                             if (!Boolean.TRUE.equals(capsuleView.getTag(TAG_KEY_VOL_PREDRAW))) {
                                 capsuleView.setTag(TAG_KEY_VOL_PREDRAW, Boolean.TRUE);
                                 final WeakReference<View> capRef = new WeakReference<>(capsuleView);
-                                final WeakReference<BlurredCapsuleDrawable> bcdRef = new WeakReference<>(bcd);
                                 final boolean isMainVolBg = (sIdVolumeBg > 0 && capsuleView.getId() == sIdVolumeBg);
                                 final int minVolHeightPx = Math.round(95.0f * density);
+                                final int[] reapplyGuard = new int[]{0};
 
                                 final ViewTreeObserver.OnPreDrawListener volSyncListener = new ViewTreeObserver.OnPreDrawListener() {
                                     @Override
                                     public boolean onPreDraw() {
                                         View cv = capRef.get();
-                                        BlurredCapsuleDrawable bd = bcdRef.get();
-                                        if (cv == null || bd == null || !cv.isAttachedToWindow()) return true;
+                                        if (cv == null || !cv.isAttachedToWindow()) return true;
+                                        Drawable curBg = cv.getBackground();
+                                        if (!(curBg instanceof BlurredCapsuleDrawable)) {
+                                            if (sPrefVolumeBlur && reapplyGuard[0] < 3) {
+                                                reapplyGuard[0]++;
+                                                final View targetCv = cv;
+                                                cv.post(new Runnable() {
+                                                    @Override
+                                                    public void run() {
+                                                        if (sPrefVolumeBlur && targetCv.isAttachedToWindow()
+                                                                && !(targetCv.getBackground() instanceof BlurredCapsuleDrawable)) {
+                                                            setupVolumeCapsuleBlur(targetCv, tintColor, strokeWidth, strokeColor);
+                                                        }
+                                                    }
+                                                });
+                                            }
+                                            return true;
+                                        }
+                                        reapplyGuard[0] = 0;
+                                        BlurredCapsuleDrawable bd = (BlurredCapsuleDrawable) curBg;
                                         if (!sPrefVolumeBlur) {
                                             bd.setSyncAlpha(0);
                                             return true;
@@ -2925,10 +3155,21 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 capsuleView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                                     @Override
                                     public void onViewAttachedToWindow(View v) {
+                                        reapplyGuard[0] = 0;
                                         ViewTreeObserver curVto = v.getViewTreeObserver();
                                         if (curVto != null && curVto.isAlive()) {
                                             curVto.removeOnPreDrawListener(volSyncListener);
                                             curVto.addOnPreDrawListener(volSyncListener);
+                                        }
+                                        if (sPrefVolumeBlur && !(v.getBackground() instanceof BlurredCapsuleDrawable)) {
+                                            v.post(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    if (sPrefVolumeBlur && v.isAttachedToWindow()) {
+                                                        setupVolumeCapsuleBlur(v, tintColor, strokeWidth, strokeColor);
+                                                    }
+                                                }
+                                            });
                                         }
                                     }
                                     @Override
@@ -2940,8 +3181,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                                         if (vto != null && vto.isAlive()) {
                                             vto.removeOnPreDrawListener(volSyncListener);
                                         }
-                                        BlurredCapsuleDrawable bd = bcdRef.get();
-                                        if (bd != null) bd.setSyncAlpha(0);
+                                        Drawable curBg = v.getBackground();
+                                        if (curBg instanceof BlurredCapsuleDrawable) {
+                                            ((BlurredCapsuleDrawable) curBg).setSyncAlpha(0);
+                                        }
                                     }
                                 });
                                 volSyncListener.onPreDraw();
@@ -2952,29 +3195,42 @@ public class XposedInit implements IXposedHookLoadPackage {
                         }
                     }
 
-                    // 3. ViewRootImpl not yet attached: style existing gradient and attach one-shot listener
+                    // 3. ViewRootImpl not yet available: style existing gradient and retry once attached/laid out
                     if (currentBg != null) {
                         applyFrostedGlassToDrawable(currentBg, tintColor, strokeWidth, strokeColor);
                     }
-                    if (!capsuleView.isAttachedToWindow() && !Boolean.TRUE.equals(capsuleView.getTag(TAG_KEY_VOL_ATTACH_HOOKED))) {
+                    if (!Boolean.TRUE.equals(capsuleView.getTag(TAG_KEY_VOL_ATTACH_HOOKED))) {
                         capsuleView.setTag(TAG_KEY_VOL_ATTACH_HOOKED, Boolean.TRUE);
-                        capsuleView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                            @Override
-                            public void onViewAttachedToWindow(View v) {
-                                v.removeOnAttachStateChangeListener(this);
-                                v.setTag(TAG_KEY_VOL_ATTACH_HOOKED, null);
-                                v.post(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (sPrefVolumeBlur) {
-                                            setupVolumeCapsuleBlur(capsuleView, tintColor, strokeWidth, strokeColor);
-                                        }
+                        if (capsuleView.isAttachedToWindow()) {
+                            capsuleView.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    capsuleView.setTag(TAG_KEY_VOL_ATTACH_HOOKED, null);
+                                    if (sPrefVolumeBlur && capsuleView.isAttachedToWindow()
+                                            && !(capsuleView.getBackground() instanceof BlurredCapsuleDrawable)) {
+                                        setupVolumeCapsuleBlur(capsuleView, tintColor, strokeWidth, strokeColor);
                                     }
-                                });
-                            }
-                            @Override
-                            public void onViewDetachedFromWindow(View v) {}
-                        });
+                                }
+                            });
+                        } else {
+                            capsuleView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                                @Override
+                                public void onViewAttachedToWindow(View v) {
+                                    v.removeOnAttachStateChangeListener(this);
+                                    v.setTag(TAG_KEY_VOL_ATTACH_HOOKED, null);
+                                    v.post(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (sPrefVolumeBlur) {
+                                                setupVolumeCapsuleBlur(capsuleView, tintColor, strokeWidth, strokeColor);
+                                            }
+                                        }
+                                    });
+                                }
+                                @Override
+                                public void onViewDetachedFromWindow(View v) {}
+                            });
+                        }
                     }
                 } catch (Throwable t) {
                     Log.e(TAG, "setupVolumeCapsuleBlur error: " + t.getMessage(), t);
@@ -4963,6 +5219,13 @@ public class XposedInit implements IXposedHookLoadPackage {
         if (!sPrefRecentsMenu) return;
         float density = ctx.getResources().getDisplayMetrics().density;
         float cardRadius = 24.0f * density;
+        try {
+            Class<?> tcrCls = Class.forName("com.android.quickstep.util.TaskCornerRadius", false, ctx.getClassLoader());
+            Object rObj = tcrCls.getMethod("get", Context.class).invoke(null, ctx);
+            if (rObj instanceof Float && ((Float) rObj) > 0f) {
+                cardRadius = (Float) rObj;
+            }
+        } catch (Throwable ignored) {}
 
         View optionLayout = null;
         try {
@@ -4982,9 +5245,11 @@ public class XposedInit implements IXposedHookLoadPackage {
             } catch (Throwable ignored) {}
         }
 
-        View targetContainer = (optionLayout != null) ? optionLayout : menuView;
-        attachRecentsFrosted(targetContainer, false, cardRadius, RecentsFrostedDrawable.KIND_MENU);
-        Drawable bgCheck = targetContainer.getBackground();
+        // Attach frosted glass directly to outer TaskMenuView so RoundedRectRevealOutlineProvider
+        // clips the glass cleanly on every reveal frame without double-scaling optionLayout into a square.
+        attachRecentsFrosted(menuView, false, cardRadius, RecentsFrostedDrawable.KIND_MENU);
+        menuView.setClipToOutline(true);
+        Drawable bgCheck = menuView.getBackground();
         if (bgCheck instanceof RecentsFrostedDrawable) {
             View tv = resolveTaskViewForMenu(menuView);
             if (tv != null) {
@@ -4992,15 +5257,21 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
         }
 
-        // If optionLayout is a child of menuView, clear solid background on outer menuView so there's no double plate
-        if (optionLayout != null && menuView != optionLayout && menuView.getBackground() != null
-                && !(menuView.getBackground() instanceof RecentsFrostedDrawable)) {
-            menuView.setBackground(null);
+        // Clear any background on inner optionLayout / ScrollView so there is no double plate or square flash
+        if (optionLayout != null && optionLayout != menuView) {
+            if (optionLayout.getBackground() != null) {
+                optionLayout.setBackground(null);
+            }
+            ViewParent opParent = optionLayout.getParent();
+            if (opParent instanceof View && opParent != menuView && ((View) opParent).getBackground() != null) {
+                ((View) opParent).setBackground(null);
+            }
         }
 
         // Strip opaque plates from individual option rows inside mOptionLayout while keeping RippleDrawable touch feedback
-        if (targetContainer instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) targetContainer;
+        View rowsContainer = (optionLayout != null) ? optionLayout : menuView;
+        if (rowsContainer instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) rowsContainer;
             int count = vg.getChildCount();
             for (int i = 0; i < count; i++) {
                 View child = vg.getChildAt(i);
@@ -5469,6 +5740,27 @@ public class XposedInit implements IXposedHookLoadPackage {
             mIsPill = isPill;
             mFixedRadiusPx = fixedRadiusPx;
             mKind = kind;
+        }
+
+        @Override
+        public void getOutline(android.graphics.Outline outline) {
+            Rect b = getBounds();
+            if (mKind == KIND_PILL) {
+                View host = mHostRef.get();
+                if (host != null) {
+                    Rect chipRect = getChipBgRect(host);
+                    if (chipRect != null) b = chipRect;
+                }
+            }
+            int w = b.width();
+            int h = b.height();
+            if (w > 0 && h > 0) {
+                float r = mIsPill ? (Math.min(w, h) / 2.0f) : Math.min(mFixedRadiusPx, Math.min(w, h) / 2.0f);
+                outline.setRoundRect(b, r);
+                outline.setAlpha(getAlpha() / 255f);
+            } else {
+                super.getOutline(outline);
+            }
         }
 
         private boolean isBlurEnabled() {

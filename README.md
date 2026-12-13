@@ -1,4 +1,4 @@
-# NothingBlurShortcuts 🪟🔒✨
+# NothingBlurShortcuts v2.0.0 🪟🔒✨
 
 [![Nothing OS](https://img.shields.io/badge/Nothing%20OS-5.0-black?style=for-the-badge&logo=android)](https://nothing.tech)
 [![Android](https://img.shields.io/badge/Android-17-green?style=for-the-badge&logo=android)](https://nothing.tech)
@@ -6,19 +6,13 @@
 [![GitHub Downloads](https://img.shields.io/github/downloads/Ak1o-T/NothingBlurShortcuts/total?style=for-the-badge)](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 
-An **Xposed / LSPosed** module for **Nothing OS 5.0 (Android 17)** that brings authentic **Frosted Glass Wallpaper Blur** to the lock screen shortcut buttons, lock screen notifications (including group summaries and shelf icon collages), and floating heads-up alerts — matching official Nothing OS 5.0 widgets 1:1, while preserving a clean, unblurred stock system background for the notification shade.
+An all-in-one **Xposed / LSPosed** visual, motion, and usability module for **Nothing OS 5.0 (Android 17)** featuring authentic **Frosted Glass Wallpaper Blur**, a **built-in Live Icon Generator** (monochrome & color glass icons with per-app overrides), **41 individually toggleable tweaks** organized into 7 categories, an in-app **GitHub Releases updater**, and full **10-language localization**.
 
 [English](#english) | [Русский](#русский)
 
 ---
 
 # English
-
-## 🔗 Recommended Companion: NothingBlurIcons
-
-> [!TIP]
-> Complete your Nothing OS frosted glass aesthetic with [**NothingBlurIcons**](https://github.com/Ak1o-T/NothingBlurIcons)!
-> While **NothingBlurShortcuts** brings real-time wallpaper blur to lockscreen shortcut buttons, lockscreen notifications, and floating heads-up alerts, **NothingBlurIcons** extends this authentic Nothing OS frosted glass blur to all home screen and folder app icons. Together, they create a 100% unified Nothing OS visual experience.
 
 ## 📸 Screenshots
 
@@ -44,66 +38,53 @@ An **Xposed / LSPosed** module for **Nothing OS 5.0 (Android 17)** that brings a
 
 ---
 
-## 💡 Concept & Architecture
+## ✨ What's Included (41 Tweaks in 7 Categories)
 
-On stock Nothing OS:
-- **Lockscreen Widgets** (Clock, Weather, Media Player, Quick Actions) feature authentic Frosted Glass wallpaper blur with a delicate specular ring and subtle tint.
-- **Lockscreen Shortcut Buttons** (Bottom left & bottom right quick affordances: Flashlight, Camera, Wallet, Controls) by default only have a static, flat, semi-opaque circular background without any wallpaper blur.
-- **Lockscreen Notifications** are rendered with a flat background rather than the signature Nothing OS frosted glass effect.
+1. **Lockscreen & AOD (10 tweaks):**
+   - Frosted glass blur for bottom shortcuts, lockscreen notifications (including grouped summaries & shelf pill), even shortcut margins, hidden lockscreen gesture bar, double unlock sound fix, no black flash on unlock, balanced media player spacing, smooth AOD widget crossfade, gentle unlock zoom animation, and soft wake/sleep motion.
+2. **PIN Screen / Bouncer (6 tweaks):**
+   - Larger "Enter PIN" prompt, round translucent PIN keypad buttons, PIN dots directly under the title, Emergency Call button aligned with the fingerprint sensor, finger-following PIN swipe-up, and lighter/faster wake from AOD.
+3. **Notifications & Shade (4 tweaks):**
+   - 120 FPS frosted glass floating Heads-Up notifications (while keeping the pulled-down notification shade 100% stock), smooth top drop-in/fly-out motion, smooth drag-to-floating-window transition, and smoother Quick Settings expand/collapse curves.
+4. **Icons & Folders (4 tweaks + Built-in Live Icon Generator):**
+   - Unified frosted glass icons on home screen, dock, folders, and 120 FPS drag-and-drop (previously separate in NothingBlurIcons — now built directly in!).
+   - Built-in **Live Icon Generator** with Monochrome Glass / Color Glass / System modes, glyph scale slider, detail/cutout contrast, live preview, and per-app customization.
+5. **Launcher & Recents (9 tweaks):**
+   - Frosted glass Recents app pill, dropdown menu (with clean reveal outline), and "Clear All" pill; no card dimming when opening the menu; wallpaper depth blur behind Recents & app transitions (powered by DexKit); fast App Drawer back gesture; one-handed edge thumb reach; lighter launcher main thread; and smoother `easeOutExpo` launcher animations.
+6. **Navigation (4 tweaks):**
+   - Wider stock-Android gesture bar, elastic finger-following gesture bar, Android-style back gesture pill synced live with Material You system accent colors, and classic hide-keyboard arrow replacing Essential Voice in Gboard.
+7. **Sound, Haptics & Display (4 tweaks):**
+   - Frosted glass Volume panel with smooth slide animation, no missed vibrations when fast-typing (removes haptic throttling), and system window corner radius matched to Nothing Phone (3) physical glass (`127 px`).
 
-### Why a KernelSU / RRO Overlay is NOT enough:
-A pure Magisk or KernelSU overlay (Runtime Resource Overlay) can only modify static drawables, colors, or XML vectors. True dynamic wallpaper blur in Android requires:
-1. Real-time access to the lockscreen wallpaper backdrop provider (`FrostedBackdropProvider` / `NTKeyguardFrostedBackdrop`).
-2. Coordinate projection (`updateOffset(targetX, targetY)`) tracking view positions across screen coordinates.
-3. Live shader rendering through Nothing OS's proprietary `FrostedBackdropDrawable` directly on the view canvas.
-
-### How NothingBlurShortcuts Works:
-- **Target Process:** `com.android.systemui`
-- **Lockscreen Shortcuts:** Injects `FrostedBackdropDrawable` under `@id/start_button` and `@id/end_button` (`LaunchableImageView`), perfectly matching widget tone, corner curves, and 1px specular contour in both Dark and Light themes.
-- **Lockscreen Notifications & Shelf:** Replaces the notification card background with Nothing OS's native `FrostedBackdropDrawable`, supporting single notifications, grouped notification summaries (e.g. 4PDA), and the bottom shelf icon collage pill (`NotificationShelf`).
-- **Floating Heads-Up Notifications (HUN):** Direct HardwareCanvas frosted glass rendering for 120 FPS motion without SurfaceFlinger hole-punch lag.
-- **Notification Shade Menu (Zero Blur):** When expanding the notification shade menu (either unlocked or from the lockscreen), notifications seamlessly render with 100% stock system backgrounds without blur.
-- **Smooth Bouncer & Easing:** Synchronized with Compose `PredictiveBack` cubic-bezier easing curve (`0.1f, 0.1f, 0.0f, 1.0f`) for smooth fade-out during PIN/pattern entry.
-
----
-
-## ✨ Features
-
-- 🪟 **Authentic Frosted Glass Blur:** Leverages Nothing OS's native lockscreen backdrop engine for 100% parity with stock lockscreen widgets.
-- 🔘 **Lockscreen Shortcuts Parity:** Renders bottom affordance buttons with identical glass plate tone and subtle 1px border.
-- 📦 **Grouped Notifications & Shelf Support:** Renders single cards, multi-row notification groups, and shelf pill collages.
-- 🚀 **120 FPS Floating Alerts (HUN):** Hardware-accelerated heads-up notifications that smoothly track entrance, exit, and swipe gestures.
-- 🛡️ **Stock Shade Menu Isolation:** Keeps notifications in the pulled-down shade menu 100% stock solid background for maximum legibility.
-- 🌓 **Dynamic Theme Sync:** Instantly adapts to Dark Mode / Light Mode and wallpaper color shifts.
-- 🔒 **Seamless Bouncer Transition:** Fades out gracefully when unlocking or invoking the PIN/pattern bouncer.
+### Companion App Highlights
+- **7 animated category sheets** with per-category master switches and live counters.
+- **Built-in GitHub Releases Updater** (*Settings → About → Check for updates*): checks `Ak1o-T/NothingBlurShortcuts`, displays release notes, downloads with progress, and installs via root (`su -c pm install -r`) without wiping settings.
+- **4 themes** (System, Light, Dark / AMOLED, Material You / AMOLED) and **10 full languages** (`en`, `ru`, `uk`, `zh`, `de`, `es`, `fr`, `pt`, `ja`, `ko`).
 
 ---
 
 ## 📱 Compatibility
 
 Requires a Nothing smartphone running **Nothing OS 5.0 (Android 17)**:
-
 - **Nothing Phone (3)** (`A024`) — Tested and confirmed working ✅
 
 > [!WARNING]
-> **Important Notice:**
-> This module is designed **strictly for Nothing OS smartphones**. It relies directly on Nothing OS's proprietary system classes (`FrostedBackdropProvider`, `FrostedBackdropDrawable`, etc.).
-> 
-> Testing was conducted exclusively on **Nothing Phone (3)**. Other models have not been verified. **Install on any other model at your own risk!**
+> This module relies on Nothing OS proprietary system classes and was tested exclusively on **Nothing Phone (3)**. Use on other devices at your own risk.
+> Do **not** enable duplicate tweaks simultaneously with other Nothing OS Xposed modules (such as NothingKit) to avoid hook conflicts.
 
 ---
 
 ## 🛠️ Installation
 
-1. Download or build `NothingBlurShortcuts.apk`.
-2. Install `NothingBlurShortcuts.apk` on your device.
-3. Open **LSPosed Manager** -> **Modules** -> Enable **NothingBlurShortcuts**.
-4. Ensure the module scope has **System UI** (`com.android.systemui`) checked.
-5. Restart SystemUI:
-   ```bash
-   adb shell su -c killall -9 com.android.systemui
-   ```
-   (or restart your device).
+1. Download `NothingBlurShortcuts.apk` from [GitHub Releases](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest) (or build with `./build.sh`).
+2. Install the APK on your device.
+3. Open **LSPosed / Vector Manager** → **Modules** → Enable **NothingBlurShortcuts**.
+4. Verify the recommended module scope is checked:
+   - `System Framework` (`android`) — for glass corners, no black flash, and zero-throttle haptics
+   - `System UI` (`com.android.systemui`)
+   - `Nothing Launcher` (`com.nothing.launcher`)
+   - `Gboard` (`com.google.android.inputmethod.latin`) — for hide-keyboard button
+5. Reboot once so `system_server` hooks activate (after that, most UI toggles apply live without rebooting).
 
 ---
 
@@ -116,13 +97,17 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 
 ---
 
+## 🙏 Credits & Licenses
+
+- Licensed under the **Apache License 2.0** ([LICENSE](LICENSE)).
+- Uses [**DexKit**](https://github.com/LuckyPray/DexKit) (licensed under **Apache-2.0**) for resilient runtime bytecode discovery in obfuscated launcher builds.
+- Partly inspired by ideas from **NothingKit** and **AOSP**; all hooks, frosted glass rendering, icon generation, and UI are independently implemented in Java for NothingBlurShortcuts.
+
+---
+
 # Русский
 
-## 🔗 Рекомендуемое дополнение: NothingBlurIcons
-
-> [!TIP]
-> Создайте полноценный единый стиль матового стекла Nothing OS с помощью [**NothingBlurIcons**](https://github.com/Ak1o-T/NothingBlurIcons)!
-> В то время как **NothingBlurShortcuts** добавляет аутентичное размытие обоев для кнопок быстрого доступа и уведомлений на экране блокировки, **NothingBlurIcons** расширяет этот фирменный блюр Nothing OS на все иконки приложений рабочего стола и внутри папок. Вместе они идеально дополняют друг друга.
+Универсальный **Xposed / LSPosed** модуль для **Nothing OS 5.0 (Android 17)**, объединяющий фирменный **блюр матового стекла (Frosted Glass)**, **встроенный генератор иконок на лету**, **41 настраиваемую функцию** в 7 удобных категориях, **автообновление с GitHub** прямо в приложении и полную поддержку **10 языков**.
 
 ## 📸 Скриншоты
 
@@ -148,72 +133,58 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 
 ---
 
-## 💡 Концепция и архитектура
+## ✨ Возможности (41 функция в 7 разделах)
 
-В стандартной Nothing OS:
-- **Виджеты экрана блокировки** (часы, погода, плеер, быстрые действия) выполнены в фирменном стиле «матового стекла» (Frosted Glass) с живым аппаратным размытием обоев и тонким контуром.
-- **Нижние ярлыки** (кнопки в нижних углах: камера, фонарик, кошелек и т.д.) по умолчанию отображаются с плоским серым кругом без какого-либо размытия.
-- **Уведомления на экране блокировки** имеют стандартный фон без матового стекла.
+1. **Экран блокировки (10 функций):**
+   - Матовое стекло на нижних кнопках и уведомлениях локскрина (включая группы и полочку `NotificationShelf`), ровные отступы кнопок и плеера, скрытие полосы жестов, исправление двойного звука разблокировки, отсутствие чёрной вспышки, плавный переход виджетов AOD, анимация приближения при разблокировке и мягкое пробуждение/затухание.
+2. **Экран PIN-кода (6 функций):**
+   - Крупная подсказка «Введите PIN», круглые полупрозрачные кнопки клавиатуры, точки PIN под заголовком, выравнивание «Экстренного вызова» по сканеру отпечатка, плавное вытягивание экрана PIN за пальцем и быстрый выход из AOD.
+3. **Уведомления и шторка (4 функции):**
+   - Всплывающие уведомления (HUN) с блюром 120 FPS (при этом сама шторка уведомлений остаётся полностью стоковой), плавный вылет сверху, плавное перетаскивание в плавающее окно и более мягкое раскрытие быстрых настроек.
+4. **Иконки и папки (4 функции + встроенный генератор иконок):**
+   - Живой блюр обоев под иконками рабочего стола, дока, папок и при перетаскивании 120 FPS (всё, что раньше было в отдельном NothingBlurIcons, теперь встроено внутрь!).
+   - Встроенный **генератор иконок** (монохромное стекло, цветное стекло, системная), размер глифа, детализация и вырезы, живой предпросмотр и индивидуальные настройки для каждого приложения.
+5. **Лаунчер и Недавние (9 функций):**
+   - Матовое стекло для таблетки приложения, выпадающего меню и кнопки «Очистить всё», отключение затемнения карточки при открытии меню, блюр фона в Недавних и переходах (через DexKit), быстрый жест «Назад» в меню приложений, дотягивание иконок одной рукой, разгрузка главного потока и плавные анимации лаунчера.
+6. **Навигация (4 функции):**
+   - Широкая полоса жестов как в чистом Android, упругая полоса, жест «Назад» с динамическими цветами темы Material You и замена Essential Voice на классическую стрелку скрытия клавиатуры в Gboard.
+7. **Звук, вибро и экран (4 функции):**
+   - Панель громкости с блюром и плавной анимацией, вибро без пропусков при быстром наборе текста и скругление углов окон под физическое стекло экрана Nothing Phone (3) (`127 px`).
 
-### Почему чистый модуль KernelSU / Overlay не подходит:
-Через RRO (Runtime Resource Overlay) в KernelSU можно подменять только статичные ресурсы (цвета, векторные XML). Настоящее динамическое размытие обоев в Android требует:
-1. Прямого доступа к системному поставщику подложки обоев (`FrostedBackdropProvider` / `NTKeyguardFrostedBackdrop`).
-2. Динамической проекции экранных координат (`updateOffset(targetX, targetY)`).
-3. Отрисовки нативного шейдера Nothing OS `FrostedBackdropDrawable` непосредственно на холсте View.
-
-### Как работает LSPosed-модуль:
-- **Целевой процесс:** `com.android.systemui` (SystemUI).
-- **Нижние кнопки быстрого доступа:** Модуль внедряет `FrostedBackdropDrawable` под `@id/start_button` и `@id/end_button` (`LaunchableImageView`), добиваясь 100% совпадения тона матового стекла и контура с виджетами как в тёмной, так и в светлой теме.
-- **Уведомления экрана блокировки:** Одиночные карточки, групповые уведомления (например, группа 4PDA с несколькими сообщениями) и плашка-коллаж иконок (`NotificationShelf`) отрисовываются с аутентичным Nothing Frosted Glass блюром.
-- **Всплывающие уведомления (Heads-Up):** Размытие рендерится аппаратно прямо на холсте для плавной анимации 120 FPS без лагов SurfaceFlinger.
-- **Меню шторки уведомлений (без блюра):** При раскрытии шторки (как с экрана блокировки, так и на разблокированном устройстве) карточки уведомлений сохраняют 100% стоковый системный фон без размытия, гарантируя максимальную читаемость.
-- **Плавный переход в Bouncer:** Поддержка фирменной кривой интерполяции Compose `PredictiveBack` (`0.1f, 0.1f, 0.0f, 1.0f`) для бесшовного затухания размытия при вводе пароля/PIN-кода.
-
----
-
-## ✨ Возможности
-
-- 🪟 **Настоящий Nothing Frosted Glass Blur:** Использование нативного движка обоев Nothing OS для идеальной гармонии с виджетами.
-- 🔘 **Стилизация нижних кнопок:** Матовое стекло и аккуратный контур 1px для кнопок быстрого доступа.
-- 📦 **Поддержка групп и коллажа иконок:** Блюр аккуратно обрезается по форме карточек и пилюли полочки `NotificationShelf`.
-- 🚀 **120 FPS всплывающие уведомления (HUN):** Плавное отслеживание появления, скрытия и свайпов.
-- 🛡️ **Изоляция шторки уведомлений:** Внутри раскрытого меню уведомлений отображается чистый стоковый фон без размытия.
-- 🌓 **Автоматическая смена тем:** Моментальная синхронизация с тёмной и светлой темами.
-- 🔒 **Гладкий переход к разблокировке:** Красивое угасание при переходе к окну ввода PIN-кода.
+### Приложение настроек
+- **7 анимированных окон категорий** с общим тумблером на каждую категорию.
+- **Встроенная проверка обновлений с GitHub** (*Настройки → О модуле → Проверить обновления*) — скачивает и устанавливает свежий APK поверх текущего без сброса настроек.
+- **4 темы** (Системная, Светлая, Тёмная / AMOLED, Material You / AMOLED) и **10 полностью переведённых языков**.
 
 ---
 
-## 📱 Совместимость с устройствами
+## 📱 Совместимость
 
-Требуется смартфон Nothing с оболочкой **Nothing OS 5.0 (Android 17)**:
-
+Требуется смартфон Nothing с **Nothing OS 5.0 (Android 17)**:
 - **Nothing Phone (3)** (`A024`) — Протестировано и подтверждено ✅
 
 > [!WARNING]
-> **Важное предупреждение:**
-> Этот модуль предназначен **исключительно для смартфонов Nothing**. Он напрямую взаимодействует с фирменными системными классами Nothing OS (`FrostedBackdropProvider`, `FrostedBackdropDrawable` и др.).
-> 
-> Тестирование проводилось исключительно на **Nothing Phone (3)**. Работоспособность на других моделях не проверялась. **Устанавливайте на любые другие модели исключительно на свой страх и риск!**
+> Модуль использует системные классы Nothing OS и тестировался исключительно на **Nothing Phone (3)**.
+> Не включайте дублирующие твики одновременно с другими Xposed-модулями для Nothing OS (например, NothingKit), чтобы избежать конфликтов хуков.
 
 ---
 
 ## 🛠️ Установка
 
-1. Скачайте или соберите `NothingBlurShortcuts.apk`.
-2. Установите APK на устройство.
-3. Откройте **LSPosed Manager** -> **Модули** -> Включите **NothingBlurShortcuts**.
-4. Убедитесь, что в области действия выбран **System UI** (`com.android.systemui`).
-5. Перезапустите SystemUI:
-   ```bash
-   adb shell su -c killall -9 com.android.systemui
-   ```
-   (или перезагрузите телефон).
+1. Скачайте `NothingBlurShortcuts.apk` из [GitHub Releases](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest) или соберите через `./build.sh`.
+2. Установите APK на телефон.
+3. Откройте **LSPosed / Vector Manager** → **Модули** → Включите **NothingBlurShortcuts**.
+4. Проверьте галочки в области действия (Scope):
+   - `Система Android` (`android`)
+   - `Интерфейс системы` (`com.android.systemui`)
+   - `Nothing Launcher` (`com.nothing.launcher`)
+   - `Gboard` (`com.google.android.inputmethod.latin`)
+5. Один раз перезагрузите устройство для активации системных хуков (далее большинство переключателей применяются мгновенно).
 
 ---
 
-## 🏗️ Сборка
+## 🙏 Благодарности и лицензии
 
-```bash
-./build.sh
-```
-Готовый подписанный APK формируется по пути: `bin/NothingBlurShortcuts.apk`.
+- Распространяется под лицензией **Apache License 2.0** ([LICENSE](LICENSE)).
+- Использует библиотеку [**DexKit**](https://github.com/LuckyPray/DexKit) (**Apache-2.0**) для надёжного поиска обфусцированных методов лаунчера.
+- Частично вдохновлено идеями из **NothingKit** и **AOSP**; все хуки, движок матового стекла, генератор иконок и интерфейс реализованы самостоятельно на Java.
