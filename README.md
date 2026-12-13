@@ -1,5 +1,6 @@
-# NothingBlurShortcuts v2.0.0 🪟🔒✨
+# NothingBlurShortcuts 🪟🔒✨
 
+[![Release](https://img.shields.io/github/v/release/Ak1o-T/NothingBlurShortcuts?style=for-the-badge&color=D71921)](https://github.com/Ak1o-T/NothingBlurShortcuts/releases/latest)
 [![Nothing OS](https://img.shields.io/badge/Nothing%20OS-5.0-black?style=for-the-badge&logo=android)](https://nothing.tech)
 [![Android](https://img.shields.io/badge/Android-17-green?style=for-the-badge&logo=android)](https://nothing.tech)
 [![LSPosed](https://img.shields.io/badge/LSPosed-Supported-5C6BC0?style=for-the-badge)](https://github.com/LSPosed/LSPosed)
@@ -15,6 +16,16 @@ An all-in-one **Xposed / LSPosed** visual, motion, and usability module for **No
 # English
 
 ## 📸 Screenshots
+
+### 🎛️ Companion App & Live Icon Generator
+| Module Categories (7 Sheets) | Built-in Live Icon Generator |
+|:---:|:---:|
+| <img src="screenshots/app_tweaks_en.png" width="300" alt="Companion App Categories"/> | <img src="screenshots/app_icons_en.png" width="300" alt="Built-in Live Icon Generator"/> |
+
+### 🖼️ Home Screen Frosted Icons & Recents
+| Home Screen Frosted Icons | Recents Blur & Frosted Pill |
+|:---:|:---:|
+| <img src="screenshots/homescreen_icons.png" width="300" alt="Home Screen Frosted Icons"/> | <img src="screenshots/recents_blur.png" width="300" alt="Recents Frosted Glass"/> |
 
 ### 🔒 Lockscreen (Dark vs Light)
 | Lockscreen (Dark Mode) | Lockscreen (Light Mode) |
@@ -112,6 +123,16 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
 
 ## 📸 Скриншоты
 
+### 🎛️ Приложение настроек и генератор иконок
+| Разделы модуля (7 категорий) | Встроенный генератор иконок |
+|:---:|:---:|
+| <img src="screenshots/app_tweaks_ru.png" width="300" alt="Разделы модуля"/> | <img src="screenshots/app_icons_ru.png" width="300" alt="Встроенный генератор иконок"/> |
+
+### 🖼️ Иконки рабочего стола и «Недавние»
+| Иконки с матовым стеклом | Блюр и таблетка в «Недавних» |
+|:---:|:---:|
+| <img src="screenshots/homescreen_icons.png" width="300" alt="Иконки рабочего стола"/> | <img src="screenshots/recents_blur.png" width="300" alt="Блюр в Недавних"/> |
+
 ### 🔒 Экран блокировки (Тёмная vs Светлая тема)
 | Экран блокировки (Тёмная тема) | Экран блокировки (Светлая тема) |
 |:---:|:---:|
@@ -181,6 +202,15 @@ Output signed APK: `bin/NothingBlurShortcuts.apk`.
    - `Nothing Launcher` (`com.nothing.launcher`)
    - `Gboard` (`com.google.android.inputmethod.latin`)
 5. Один раз перезагрузите устройство для активации системных хуков (далее большинство переключателей применяются мгновенно).
+
+---
+
+## 🏗️ Сборка из исходников
+
+```bash
+./build.sh
+```
+Готовый подписанный APK формируется по пути: `bin/NothingBlurShortcuts.apk`.
 
 ---
 
