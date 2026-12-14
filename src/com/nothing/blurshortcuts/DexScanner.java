@@ -2,6 +2,8 @@ package com.nothing.blurshortcuts;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.util.Log;
 
 import org.luckypray.dexkit.DexKitBridge;
@@ -29,7 +31,7 @@ public final class DexScanner {
 
     public static final String KEY_BLUR_GATE = "blur_gate";
     public static final String KEY_CARD_SLIDE = "card_slide";
-    public static final String KEY_AI_WIDGET_ALPHA = "ai_widget_alpha";
+    public static final String KEY_SEARCH_ICON_CLASSES = "search_icon_classes";
 
     private static volatile boolean sLibLoaded = false;
     private static volatile boolean sLibFailed = false;
@@ -58,14 +60,23 @@ public final class DexScanner {
 
         try {
             String apkPath = ctx.getApplicationInfo().sourceDir;
-            long mtime = (apkPath != null) ? new File(apkPath).lastModified() : 0L;
+            File apkFile = (apkPath != null) ? new File(apkPath) : null;
+            long mtime = (apkFile != null) ? apkFile.lastModified() : 0L;
+            long fileSize = (apkFile != null) ? apkFile.length() : 0L;
+            long versionCode = 0L;
+            try {
+                PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+                if (pi != null) {
+                    versionCode = (Build.VERSION.SDK_INT >= 28) ? pi.getLongVersionCode() : pi.versionCode;
+                }
+            } catch (Throwable ignored) {}
             SharedPreferences sp = ctx.createDeviceProtectedStorageContext()
                     .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
             String cachedStamp = sp.getString("launcher_stamp", "");
-            String currentStamp = apkPath + ":" + mtime;
+            String currentStamp = apkPath + ":" + versionCode + ":" + fileSize + ":" + mtime + ":" + Build.FINGERPRINT + ":v2";
             if (currentStamp.equals(cachedStamp)) {
-                for (String k : new String[]{KEY_BLUR_GATE, KEY_CARD_SLIDE, KEY_AI_WIDGET_ALPHA}) {
+                for (String k : new String[]{KEY_BLUR_GATE, KEY_CARD_SLIDE, KEY_SEARCH_ICON_CLASSES}) {
                     String v = sp.getString(k, null);
                     if (v != null && !v.isEmpty()) result.put(k, v);
                 }
@@ -117,19 +128,7 @@ public final class DexScanner {
                     Log.w(TAG, "BLUR_GATE scan error: " + t.getMessage());
                 }
 
-                // 2. AI_WIDGET_ALPHA: updateWidgetsAlpha in launcher
-                try {
-                    MethodDataList alphaMethods = bridge.findMethod(FindMethod.create().matcher(
-                            MethodMatcher.create()
-                                    .name("updateWidgetsAlpha")
-                                    .usingStrings("updateWidgetsAlpha")
-                    ));
-                    if (!alphaMethods.isEmpty()) {
-                        result.put(KEY_AI_WIDGET_ALPHA, alphaMethods.get(0).getDescriptor());
-                    }
-                } catch (Throwable ignored) {}
-
-                // 3. CARD_SLIDE: static float(float) or similar in RecentsView / Nothing recents shaper
+                // 2. CARD_SLIDE: static float(float) or similar in RecentsView / Nothing recents shaper
                 try {
                     MethodDataList recentsCalls = bridge.findMethod(FindMethod.create().matcher(
                             MethodMatcher.create()
@@ -151,11 +150,47 @@ public final class DexScanner {
                         if (result.containsKey(KEY_CARD_SLIDE)) break;
                     }
                 } catch (Throwable ignored) {}
+
+                // 4. SEARCH_ICON_CLASSES: obfuscated SearchResult implementations with getIcon(): Object
+                try {
+                    MethodDataList iconMethods = bridge.findMethod(FindMethod.create().matcher(
+                            MethodMatcher.create()
+                                    .name("getIcon")
+                                    .paramCount(0)
+                                    .returnType("java.lang.Object")
+                    ));
+                    StringBuilder sb = new StringBuilder();
+                    for (MethodData md : iconMethods) {
+                        String cn = md.getClassName();
+                        if (cn == null || cn.startsWith("com.nothing.essential.")
+                                || cn.startsWith("android.") || cn.startsWith("com.android.")) {
+                            continue;
+                        }
+                        org.luckypray.dexkit.result.ClassData cd = md.getDeclaredClass();
+                        if (cd == null) continue;
+                        boolean isSearchResult = false;
+                        for (org.luckypray.dexkit.result.ClassData iface : cd.getInterfaces()) {
+                            if ("com.nothing.essential.search.data.model.SearchResult".equals(iface.getName())) {
+                                isSearchResult = true;
+                                break;
+                            }
+                        }
+                        if (isSearchResult) {
+                            if (sb.length() > 0) sb.append(',');
+                            sb.append(cn);
+                        }
+                    }
+                    if (sb.length() > 0) {
+                        result.put(KEY_SEARCH_ICON_CLASSES, sb.toString());
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "SEARCH_ICON_CLASSES scan error: " + t.getMessage());
+                }
             } finally {
                 bridge.close();
             }
 
-            SharedPreferences.Editor ed = sp.edit().putString("launcher_stamp", currentStamp);
+            SharedPreferences.Editor ed = sp.edit().clear().putString("launcher_stamp", currentStamp);
             for (Map.Entry<String, String> e : result.entrySet()) {
                 ed.putString(e.getKey(), e.getValue());
             }

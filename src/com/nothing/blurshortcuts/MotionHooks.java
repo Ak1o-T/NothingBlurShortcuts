@@ -126,16 +126,8 @@ public final class MotionHooks {
         sLauncherBlurInstalled = true;
 
         try {
-            // Open Nothing OS 5.0's static launcher blur gate (`q9.a.c()`) when enabled
-            Class<?> gateClass = findClassSafe("q9.a", cl);
-            if (gateClass != null) {
-                try {
-                    Method cMethod = gateClass.getDeclaredMethod("c");
-                    if (cMethod.getReturnType() == boolean.class) {
-                        hookDynamicBlurGate(cMethod);
-                    }
-                } catch (Throwable ignored) {}
-            }
+            // Static launcher blur gate is resolved dynamically by DexScanner (DexKit)
+            // and hooked via hookDynamicBlurGate(Method), surviving R8 renames across OTAs.
 
             final Class<?> depthControllerClass = findClassSafe(
                     "com.android.quickstep.util.BaseDepthControllerImpl", cl);
@@ -327,10 +319,15 @@ public final class MotionHooks {
                         else if (viewObj == null && arg instanceof View) viewObj = (View) arg;
                     }
                     if (binderObj != null && springObj != null && viewObj != null) {
-                        sVolumeTracks.put(springObj, new VolumeTrack(binderObj, viewObj));
+                        if (!sVolumeTracks.containsKey(springObj)) {
+                            sVolumeTracks.put(springObj, new VolumeTrack(binderObj, viewObj));
+                        }
                     }
                 }
             });
+
+            final android.view.animation.PathInterpolator closeInterp =
+                    new android.view.animation.PathInterpolator(0.3f, 0f, 0.2f, 1f);
 
             XposedBridge.hookMethod(animateToMethod, new XC_MethodHook() {
                 @Override
@@ -347,13 +344,14 @@ public final class MotionHooks {
                         }
                         final float from = track.progress;
                         final boolean showing = target > from;
-                        final ValueAnimator driver = ValueAnimator.ofFloat(0f, 1f).setDuration(VOLUME_DURATION_MS);
+                        final long dur = showing ? VOLUME_DURATION_MS : 280L;
+                        final ValueAnimator driver = ValueAnimator.ofFloat(0f, 1f).setDuration(dur);
                         driver.setInterpolator(new LinearInterpolator());
                         driver.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                             @Override
                             public void onAnimationUpdate(ValueAnimator a) {
                                 float t = a.getAnimatedFraction();
-                                float eased = showing ? easeOutExpo(t) : easeInExpo(t);
+                                float eased = showing ? easeOutExpo(t) : closeInterp.getInterpolation(t);
                                 float p = from + (target - from) * eased;
                                 track.progress = p;
                                 try {

@@ -365,9 +365,9 @@ public final class UpdateChecker {
                     || code == HttpURLConnection.HTTP_SEE_OTHER
                     || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
-                conn.disconnect();
                 if (loc == null || loc.isEmpty()) return conn;
-                cur = loc;
+                conn.disconnect();
+                cur = new URL(new URL(cur), loc).toString();
             } else {
                 return conn;
             }
@@ -385,11 +385,12 @@ public final class UpdateChecker {
                     + "rc=$?; rm -f /data/local/tmp/nbs_update.apk; exit $rc";
             Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
             StringBuilder out = new StringBuilder();
-            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            BufferedReader err = new BufferedReader(new InputStreamReader(p.getErrorStream()));
-            String line;
-            while ((line = br.readLine()) != null) out.append(line).append('\n');
-            while ((line = err.readLine()) != null) out.append(line).append('\n');
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                 BufferedReader err = new BufferedReader(new InputStreamReader(p.getErrorStream()))) {
+                String line;
+                while ((line = br.readLine()) != null) out.append(line).append('\n');
+                while ((line = err.readLine()) != null) out.append(line).append('\n');
+            }
             int rc = p.waitFor();
             if (rc == 0) return null;
             String msg = out.toString().trim();

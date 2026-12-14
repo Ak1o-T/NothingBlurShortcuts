@@ -67,5 +67,5 @@ cd bin
 "$JAVA_BIN" -jar "$SIGNER_JAR" -a unaligned.apk --allowResign -o .
 
 mv unaligned-aligned-debugSigned.apk NothingLayer.apk
-rm -f unaligned.apk app-base.apk NothingBlurShortcuts.apk
+rm -f unaligned.apk app-base.apk NothingBlurShortcuts.apk unaligned-aligned-debugSigned.apk.idsig
 echo "=== Success! Output: bin/NothingLayer.apk ==="

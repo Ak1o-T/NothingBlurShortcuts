@@ -39,6 +39,11 @@ public final class BlurPrefs {
     // Volume Dialog
     public static final String KEY_VOLUME_BLUR = "volume_blur";
 
+    // Additional SystemUI Glass Surfaces
+    public static final String KEY_TOAST_BLUR = "toast_blur";
+    public static final String KEY_OVERLAY_BLUR = "overlay_blur";
+    public static final String KEY_POWER_MENU_BLUR = "power_menu_blur";
+
     // Recents / Overview (Nothing Launcher)
     public static final String KEY_RECENTS_PILL = "recents_pill";
     public static final String KEY_RECENTS_MENU = "recents_menu";
@@ -85,6 +90,35 @@ public final class BlurPrefs {
     public static final int DEFAULT_ICON_GEN_SCALE = 100;     // 70..130 (%)
     public static final int DEFAULT_ICON_GEN_CONTRAST = 50;   // 0..100 (%)
 
+    // Per-surface Glass Customizer (blur radius, tint opacity, tint mode)
+    public static final String KEY_GLASS_TINT_MODE = "glass_tint_mode";
+    public static final String GLASS_TINT_NOTHING = "nothing";
+    public static final String GLASS_TINT_MATERIAL = "material";
+
+    public static final String KEY_GLASS_HUN_BLUR = "glass_hun_blur";
+    public static final String KEY_GLASS_HUN_OPACITY = "glass_hun_opacity";
+    public static final String KEY_GLASS_VOL_BLUR = "glass_vol_blur";
+    public static final String KEY_GLASS_VOL_OPACITY = "glass_vol_opacity";
+    public static final String KEY_GLASS_RECENTS_BLUR = "glass_recents_blur";
+    public static final String KEY_GLASS_RECENTS_OPACITY = "glass_recents_opacity";
+    public static final String KEY_GLASS_WIDGET_BLUR = "glass_widget_blur";
+    public static final String KEY_GLASS_WIDGET_OPACITY = "glass_widget_opacity";
+    public static final String KEY_GLASS_TOAST_BLUR = "glass_toast_blur";
+    public static final String KEY_GLASS_TOAST_OPACITY = "glass_toast_opacity";
+    public static final String KEY_GLASS_POWER_BLUR = "glass_power_blur";
+    public static final String KEY_GLASS_POWER_OPACITY = "glass_power_opacity";
+    public static final String KEY_GLASS_OVERLAY_BLUR = "glass_overlay_blur";
+    public static final String KEY_GLASS_OVERLAY_OPACITY = "glass_overlay_opacity";
+
+    public static final int DEFAULT_GLASS_HUN_BLUR = 32;      // 0..64 dp
+    public static final int DEFAULT_GLASS_VOL_BLUR = 28;      // 0..64 dp
+    public static final int DEFAULT_GLASS_RECENTS_BLUR = 22;  // 0..64 dp
+    public static final int DEFAULT_GLASS_WIDGET_BLUR = 15;   // 0..35 (15 = stock)
+    public static final int DEFAULT_GLASS_TOAST_BLUR = 28;    // 0..64 dp
+    public static final int DEFAULT_GLASS_POWER_BLUR = 28;    // 0..64 dp
+    public static final int DEFAULT_GLASS_OVERLAY_BLUR = 28;  // 0..64 dp
+    public static final int DEFAULT_GLASS_OPACITY = 50;       // 0..100% (50 = stock)
+
     // App UI appearance & localization
     public static final String KEY_APP_THEME = "app_theme";
     public static final String THEME_SYSTEM = "system";
@@ -115,6 +149,9 @@ public final class BlurPrefs {
             KEY_AOD_WAKE_LEAN,
             KEY_HUN_BLUR,
             KEY_VOLUME_BLUR,
+            KEY_TOAST_BLUR,
+            KEY_OVERLAY_BLUR,
+            KEY_POWER_MENU_BLUR,
             KEY_RECENTS_PILL,
             KEY_RECENTS_MENU,
             KEY_RECENTS_CLEAR_ALL,
@@ -176,6 +213,21 @@ public final class BlurPrefs {
         intent.putExtra(KEY_ICON_GEN_SCALE, sp.getInt(KEY_ICON_GEN_SCALE, DEFAULT_ICON_GEN_SCALE));
         intent.putExtra(KEY_ICON_GEN_CONTRAST, sp.getInt(KEY_ICON_GEN_CONTRAST, DEFAULT_ICON_GEN_CONTRAST));
         intent.putExtra(KEY_ICON_GEN_OVERRIDES, sp.getString(KEY_ICON_GEN_OVERRIDES, ""));
+        intent.putExtra(KEY_GLASS_TINT_MODE, sp.getString(KEY_GLASS_TINT_MODE, GLASS_TINT_NOTHING));
+        intent.putExtra(KEY_GLASS_HUN_BLUR, sp.getInt(KEY_GLASS_HUN_BLUR, DEFAULT_GLASS_HUN_BLUR));
+        intent.putExtra(KEY_GLASS_HUN_OPACITY, sp.getInt(KEY_GLASS_HUN_OPACITY, DEFAULT_GLASS_OPACITY));
+        intent.putExtra(KEY_GLASS_VOL_BLUR, sp.getInt(KEY_GLASS_VOL_BLUR, DEFAULT_GLASS_VOL_BLUR));
+        intent.putExtra(KEY_GLASS_VOL_OPACITY, sp.getInt(KEY_GLASS_VOL_OPACITY, DEFAULT_GLASS_OPACITY));
+        intent.putExtra(KEY_GLASS_RECENTS_BLUR, sp.getInt(KEY_GLASS_RECENTS_BLUR, DEFAULT_GLASS_RECENTS_BLUR));
+        intent.putExtra(KEY_GLASS_RECENTS_OPACITY, sp.getInt(KEY_GLASS_RECENTS_OPACITY, DEFAULT_GLASS_OPACITY));
+        intent.putExtra(KEY_GLASS_WIDGET_BLUR, sp.getInt(KEY_GLASS_WIDGET_BLUR, DEFAULT_GLASS_WIDGET_BLUR));
+        intent.putExtra(KEY_GLASS_WIDGET_OPACITY, sp.getInt(KEY_GLASS_WIDGET_OPACITY, DEFAULT_GLASS_OPACITY));
+        intent.putExtra(KEY_GLASS_TOAST_BLUR, sp.getInt(KEY_GLASS_TOAST_BLUR, DEFAULT_GLASS_TOAST_BLUR));
+        intent.putExtra(KEY_GLASS_TOAST_OPACITY, sp.getInt(KEY_GLASS_TOAST_OPACITY, DEFAULT_GLASS_OPACITY));
+        intent.putExtra(KEY_GLASS_POWER_BLUR, sp.getInt(KEY_GLASS_POWER_BLUR, DEFAULT_GLASS_POWER_BLUR));
+        intent.putExtra(KEY_GLASS_POWER_OPACITY, sp.getInt(KEY_GLASS_POWER_OPACITY, DEFAULT_GLASS_OPACITY));
+        intent.putExtra(KEY_GLASS_OVERLAY_BLUR, sp.getInt(KEY_GLASS_OVERLAY_BLUR, DEFAULT_GLASS_OVERLAY_BLUR));
+        intent.putExtra(KEY_GLASS_OVERLAY_OPACITY, sp.getInt(KEY_GLASS_OVERLAY_OPACITY, DEFAULT_GLASS_OPACITY));
         try {
             ctx.sendBroadcast(intent);
         } catch (Throwable ignored) {}

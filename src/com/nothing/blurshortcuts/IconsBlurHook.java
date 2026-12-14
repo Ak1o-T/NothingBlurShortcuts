@@ -991,6 +991,7 @@ public class IconsBlurHook {
                             sanitizeDragIconDrawable(bg);
                         }
 
+                        GlassStyleConfig.disableForceDark(highlightView);
                         Object provider = getFrostedProvider(ctx, highlightView.getClass().getClassLoader());
                         if (provider != null && drawableClass != null) {
                             final Drawable frostedDrawable = (Drawable) XposedHelpers.newInstance(drawableClass, ctx, provider);
@@ -1001,6 +1002,9 @@ public class IconsBlurHook {
                                 }
                                 if (completeTransitionNowMethod != null) {
                                     completeTransitionNowMethod.invoke(frostedDrawable);
+                                }
+                                if (onThemeChangedMethod != null) {
+                                    try { onThemeChangedMethod.invoke(frostedDrawable); } catch (Throwable ignored) {}
                                 }
 
                                 final int inset = Math.round(iconSize * 0.044f);
@@ -1591,6 +1595,7 @@ public class IconsBlurHook {
                         }
 
                         try {
+                            GlassStyleConfig.disableForceDark(view);
                             BackdropState state = backdropStates.get(view);
                             if (state == null) {
                                 Drawable frostedDrawable = (Drawable) XposedHelpers.newInstance(drawableClass, context, provider);
@@ -1601,6 +1606,9 @@ public class IconsBlurHook {
                                     }
                                     if (completeTransitionNowMethod != null) {
                                         completeTransitionNowMethod.invoke(frostedDrawable);
+                                    }
+                                    if (onThemeChangedMethod != null) {
+                                        try { onThemeChangedMethod.invoke(frostedDrawable); } catch (Throwable ignored) {}
                                     }
                                     state = new BackdropState(frostedDrawable);
                                     backdropStates.put(view, state);
@@ -1751,20 +1759,8 @@ public class IconsBlurHook {
             });
         } catch (Throwable ignored) {}
 
-        try {
-            Class<?> qdkClass = XposedHelpers.findClass("qd.k", cl);
-            XposedBridge.hookAllMethods(qdkClass, "bindAllApplications", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                    if (param.args != null && param.args.length > 0 && param.args[0] instanceof Object[]) {
-                        Object[] apps = (Object[]) param.args[0];
-                        for (Object app : apps) {
-                            cacheThemedAppIcon(app);
-                        }
-                    }
-                }
-            });
-        } catch (Throwable ignored) {}
+        // Obfuscated SearchResult.getIcon() classes are resolved dynamically via DexScanner
+        // and hooked through hookDynamicSearchIconClasses(cl, csvClasses).
 
         // 7. Hook SuggestItemView, BubbleTextView, and search models to ensure authentic Nothing OS classic theme in drawer search
         try {
@@ -1858,33 +1854,7 @@ public class IconsBlurHook {
             Log.e(TAG, "Failed to hook SearchableAppResult: " + t.getMessage());
         }
 
-        try {
-            Class<?> ccaClass = XposedHelpers.findClass("cc.a", cl);
-            XposedBridge.hookAllMethods(ccaClass, "getIcon", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                    if (!sPrefAllAppsMono || !sPrefIconGenEnabled) return;
-                    Bitmap themed = resolveSearchIconWithPlate(param.thisObject, getApplicationContext());
-                    if (themed != null) {
-                        param.setResult(themed);
-                    }
-                }
-            });
-        } catch (Throwable ignored) {}
-
-        try {
-            Class<?> cccClass = XposedHelpers.findClass("cc.c", cl);
-            XposedBridge.hookAllMethods(cccClass, "getIcon", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
-                    if (!sPrefAllAppsMono || !sPrefIconGenEnabled) return;
-                    Bitmap themed = resolveSearchIconWithPlate(param.thisObject, getApplicationContext());
-                    if (themed != null) {
-                        param.setResult(themed);
-                    }
-                }
-            });
-        } catch (Throwable ignored) {}
+        // Dynamic obfuscated SearchResult.getIcon() hooks are attached by DexScanner -> hookDynamicSearchIconClasses.
     }
 
     private static int getViewType(View view) {
@@ -2588,6 +2558,7 @@ public class IconsBlurHook {
                 return;
             }
 
+            GlassStyleConfig.disableForceDark(dragView);
             Context ctx = dragView.getContext();
             Object provider = getFrostedProvider(ctx, dragView.getClass().getClassLoader());
             if (provider == null || drawableClass == null) return;
@@ -2601,6 +2572,9 @@ public class IconsBlurHook {
             }
             if (completeTransitionNowMethod != null) {
                 completeTransitionNowMethod.invoke(frostedDrawable);
+            }
+            if (onThemeChangedMethod != null) {
+                try { onThemeChangedMethod.invoke(frostedDrawable); } catch (Throwable ignored) {}
             }
             if (setClipRadiusMethod != null) {
                 setClipRadiusMethod.invoke(frostedDrawable, ds.radius);
@@ -3921,6 +3895,35 @@ public class IconsBlurHook {
         }
     }
 
+    private static final java.util.Set<String> sHookedSearchIconClasses = new java.util.HashSet<>();
+
+    /**
+     * Hooks getIcon() on obfuscated Essential Search SearchResult classes discovered by DexScanner
+     * so themed/glass search icons survive R8 renames across Nothing OS OTA updates.
+     */
+    public static synchronized void hookDynamicSearchIconClasses(ClassLoader cl, String csvClasses) {
+        if (cl == null || csvClasses == null || csvClasses.isEmpty()) return;
+        String[] parts = csvClasses.split(",");
+        for (String raw : parts) {
+            String clsName = raw.trim();
+            if (clsName.isEmpty() || !sHookedSearchIconClasses.add(clsName)) continue;
+            try {
+                Class<?> cls = XposedHelpers.findClass(clsName, cl);
+                XposedBridge.hookAllMethods(cls, "getIcon", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        if (!sPrefAllAppsMono || !sPrefIconGenEnabled) return;
+                        Bitmap themed = resolveSearchIconWithPlate(param.thisObject, getApplicationContext());
+                        if (themed != null) {
+                            param.setResult(themed);
+                        }
+                    }
+                });
+                Log.i(TAG, "Dynamic DexKit search icon class hooked: " + clsName);
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private static void populateAppIconCacheOnDemand() {
         if (allAppsStoreInstance != null) {
             populateFromAllAppsStore(allAppsStoreInstance);
@@ -3932,26 +3935,6 @@ public class IconsBlurHook {
             Class<?> atClass = XposedHelpers.findClass("android.app.ActivityThread", null);
             Context ctx = (Context) XposedHelpers.callStaticMethod(atClass, "currentApplication");
             if (ctx != null) {
-                try {
-                    Class<?> qdkClass = XposedHelpers.findClass("qd.k", launcherClassLoader);
-                    Object companion = XposedHelpers.getStaticObjectField(qdkClass, "t");
-                    if (companion != null) {
-                        Object qdInstance = XposedHelpers.callMethod(companion, "a", ctx);
-                        if (qdInstance != null) {
-                            List<?> appsList = (List<?>) XposedHelpers.getObjectField(qdInstance, "c");
-                            if (appsList != null && !appsList.isEmpty()) {
-                                for (Object app : appsList) {
-                                    cacheThemedAppIcon(app);
-                                }
-                                Log.i(TAG, "Populated " + appIconsByPackage.size() + " icons on-demand from qd.k");
-                                return;
-                            }
-                        }
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "qd.k lookup failed: " + t.getMessage());
-                }
-
                 try {
                     Class<?> lasClass = XposedHelpers.findClass("com.android.launcher3.LauncherAppState", launcherClassLoader);
                     Object appState = XposedHelpers.callStaticMethod(lasClass, "getInstance", ctx);

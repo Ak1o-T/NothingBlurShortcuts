@@ -77,6 +77,10 @@ public final class LauncherPerfAndAnimHooks {
                     MotionHooks.hookDynamicBlurGate(gateMethod);
                 }
             }
+            String searchIconClasses = dexMap.get(DexScanner.KEY_SEARCH_ICON_CLASSES);
+            if (searchIconClasses != null) {
+                IconsBlurHook.hookDynamicSearchIconClasses(cl, searchIconClasses);
+            }
             String cardSlideDesc = dexMap.get(DexScanner.KEY_CARD_SLIDE);
             if (cardSlideDesc != null) {
                 Method slideMethod = DexScanner.resolveDescriptor(cl, cardSlideDesc);

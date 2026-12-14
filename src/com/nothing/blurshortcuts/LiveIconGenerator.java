@@ -159,10 +159,17 @@ public final class LiveIconGenerator {
         if (rawDrawable == null) return null;
 
         Bitmap result;
-        if (BlurPrefs.ICON_STYLE_COLOR_GLASS.equals(style)) {
-            result = buildColorGlassBitmap(rawDrawable, clampedScale, outSize);
-        } else {
-            result = buildMonochromeBitmap(rawDrawable, clampedScale, clampedContrast, outSize);
+        try {
+            if (BlurPrefs.ICON_STYLE_COLOR_GLASS.equals(style)) {
+                result = buildColorGlassBitmap(rawDrawable, clampedScale, outSize);
+            } else {
+                result = buildMonochromeBitmap(rawDrawable, clampedScale, clampedContrast, outSize);
+            }
+        } catch (OutOfMemoryError oom) {
+            clearCache();
+            return null;
+        } catch (Throwable t) {
+            return null;
         }
 
         if (result != null && !result.isRecycled()) {
@@ -186,7 +193,8 @@ public final class LiveIconGenerator {
 
         int clampedScale = Math.max(70, Math.min(130, scalePct));
         int outSize = (targetSize >= 48 && targetSize <= 512) ? targetSize : DEFAULT_CANVAS_SIZE;
-        String subKey = clampedScale + "|" + outSize + "|" + (isDark ? "D" : "L") + "|" + (isFromMonoLight ? "ML" : "M");
+        // Output is always a pure-white alpha mask independent of isDark / isFromMonoLight
+        String subKey = clampedScale + "|" + outSize;
 
         synchronized (sMonoSrcCache) {
             java.util.Map<String, Bitmap> bySpec = sMonoSrcCache.get(monoSrc);
@@ -223,6 +231,9 @@ public final class LiveIconGenerator {
             Bitmap result = normalizeAndScale(whiteBmp, clampedScale, outSize);
             if (result != null && !result.isRecycled()) {
                 synchronized (sMonoSrcCache) {
+                    if (sMonoSrcCache.size() >= 64) {
+                        sMonoSrcCache.clear();
+                    }
                     java.util.Map<String, Bitmap> bySpec = sMonoSrcCache.get(monoSrc);
                     if (bySpec == null) {
                         bySpec = new java.util.HashMap<>(4);
@@ -232,6 +243,9 @@ public final class LiveIconGenerator {
                 }
             }
             return result;
+        } catch (OutOfMemoryError oom) {
+            clearCache();
+            return null;
         } catch (Throwable t) {
             return null;
         }
@@ -261,15 +275,20 @@ public final class LiveIconGenerator {
             return base;
         }
         // Tint pure-white monochrome glyph for preview
-        Bitmap tinted = Bitmap.createBitmap(base.getWidth(), base.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(tinted);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        p.setColorFilter(new android.graphics.PorterDuffColorFilter(
-                isDark ? 0xFFF1F1F1 : 0xFF303030,
-                android.graphics.PorterDuff.Mode.SRC_IN
-        ));
-        c.drawBitmap(base, 0f, 0f, p);
-        return tinted;
+        try {
+            Bitmap tinted = Bitmap.createBitmap(base.getWidth(), base.getHeight(), Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(tinted);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            p.setColorFilter(new android.graphics.PorterDuffColorFilter(
+                    isDark ? 0xFFF1F1F1 : 0xFF303030,
+                    android.graphics.PorterDuff.Mode.SRC_IN
+            ));
+            c.drawBitmap(base, 0f, 0f, p);
+            return tinted;
+        } catch (OutOfMemoryError oom) {
+            clearCache();
+            return null;
+        }
     }
 
     private static Drawable loadRawDrawable(Context ctx, ComponentName comp, String pkg) {
@@ -369,11 +388,18 @@ public final class LiveIconGenerator {
     private static Bitmap renderDrawableToBitmap(Drawable d, int size, int inset) {
         try {
             Drawable copy = (d.getConstantState() != null) ? d.getConstantState().newDrawable().mutate() : d;
+            android.graphics.Rect prevBounds = (copy == d) ? d.copyBounds() : null;
             Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(bmp);
             copy.setBounds(inset, inset, size - inset, size - inset);
             copy.draw(c);
+            if (prevBounds != null) {
+                d.setBounds(prevBounds);
+            }
             return bmp;
+        } catch (OutOfMemoryError oom) {
+            clearCache();
+            return null;
         } catch (Throwable t) {
             return null;
         }
@@ -392,7 +418,7 @@ public final class LiveIconGenerator {
             int a = (px[i] >>> 24);
             px[i] = (a > 0) ? ((a << 24) | 0x00FFFFFF) : 0;
         }
-        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Bitmap out = src.isMutable() ? src : Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         out.setPixels(px, 0, w, 0, 0, w, h);
         return out;
     }

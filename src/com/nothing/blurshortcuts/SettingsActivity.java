@@ -18,6 +18,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -48,9 +49,17 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -67,6 +76,13 @@ public class SettingsActivity extends Activity {
     private static final int TAB_BLUR = 0;
     private static final int TAB_ICONS = 1;
     private static final int TAB_SETTINGS = 2;
+
+    private static final int REQ_EXPORT_BACKUP = 4101;
+    private static final int REQ_IMPORT_BACKUP = 4102;
+    private static final String PREF_LAST_UPD_CHECK = "_internal_last_upd_check";
+    private static final String PREF_AVAIL_UPD_TAG = "_internal_avail_upd_tag";
+    private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final int NOTHING_RED_DOT = 0xFFD71921;
 
     private SharedPreferences mPrefs;
     private boolean mWorldReadable = false;
@@ -89,7 +105,10 @@ public class SettingsActivity extends Activity {
     private AlertDialog mPerAppDialog;
     private Dialog mCategoryDialog;
     private Dialog mUpdateDialog;
+    private Dialog mGlassDialog;
     private TextView mUpdateSubTv;
+    private View mSettingsBadgeDot;
+    private View mUpdateRowDot;
     private boolean mUpdateBusy = false;
     private LinearLayout mPreviewIconsRow;
     private TextView mPerAppCountTv;
@@ -143,6 +162,7 @@ public class SettingsActivity extends Activity {
 
         rebuildUi();
         handleInstallerIntent(getIntent());
+        maybeRunSilentUpdateCheck();
     }
 
     @Override
@@ -173,6 +193,10 @@ public class SettingsActivity extends Activity {
         if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
             mUpdateDialog.dismiss();
             mUpdateDialog = null;
+        }
+        if (mGlassDialog != null && mGlassDialog.isShowing()) {
+            mGlassDialog.dismiss();
+            mGlassDialog = null;
         }
         super.onDestroy();
     }
@@ -211,6 +235,18 @@ public class SettingsActivity extends Activity {
         if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
             try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
             mUpdateDialog = null;
+        }
+        if (mGlassDialog != null && mGlassDialog.isShowing()) {
+            try { mGlassDialog.dismiss(); } catch (Throwable ignored) {}
+            mGlassDialog = null;
+        }
+        if (mLangDialog != null && mLangDialog.isShowing()) {
+            try { mLangDialog.dismiss(); } catch (Throwable ignored) {}
+            mLangDialog = null;
+        }
+        if (mPerAppDialog != null && mPerAppDialog.isShowing()) {
+            try { mPerAppDialog.dismiss(); } catch (Throwable ignored) {}
+            mPerAppDialog = null;
         }
         mLang = AppStrings.resolveLang(mPrefs.getString(BlurPrefs.KEY_APP_LANGUAGE, BlurPrefs.LANG_SYSTEM));
         mPal = computePalette();
@@ -486,7 +522,17 @@ public class SettingsActivity extends Activity {
         mTabSettingsTv = createNavTab(TAB_SETTINGS, s("tab_settings"));
         bar.addView(mTabBlurTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         bar.addView(mTabIconsTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        bar.addView(mTabSettingsTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        FrameLayout settingsTabWrap = new FrameLayout(this);
+        settingsTabWrap.addView(mTabSettingsTv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mSettingsBadgeDot = createRedDot(dp(6));
+        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(6), dp(6));
+        dotLp.gravity = Gravity.TOP | Gravity.END;
+        dotLp.topMargin = dp(8);
+        dotLp.setMarginEnd(dp(12));
+        settingsTabWrap.addView(mSettingsBadgeDot, dotLp);
+        bar.addView(settingsTabWrap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         mNavPillHost.addView(bar, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -626,6 +672,18 @@ public class SettingsActivity extends Activity {
         root.addView(buildHeaderCard(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout glassCustCard = createCard();
+        LinearLayout.LayoutParams gclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gclp.topMargin = dp(14);
+        addClickableRow(glassCustCard, s("glass_cust_t"), s("glass_cust_s"), "›", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openGlassCustomizerSheet();
+            }
+        });
+        root.addView(glassCustCard, gclp);
+
         addSectionTitle(root, s("sec_categories"));
         LinearLayout catsCard = createCard();
 
@@ -657,12 +715,15 @@ public class SettingsActivity extends Activity {
         addCategoryFolderRow(catsCard, s("sec_bouncer"), bouncerItems);
         addDivider(catsCard);
 
-        // 3. Notifications & Shade (4 items)
+        // 3. Notifications & Shade (7 items)
         final ToggleItem[] notifItems = new ToggleItem[]{
                 new ToggleItem(BlurPrefs.KEY_HUN_BLUR, s("hun_t"), s("hun_s")),
                 new ToggleItem(BlurPrefs.KEY_HUN_FLY, s("hun_fly_t"), s("hun_fly_s")),
                 new ToggleItem(BlurPrefs.KEY_NOTIF_POPUP_EXPO, s("notif_popup_t"), s("notif_popup_s")),
-                new ToggleItem(BlurPrefs.KEY_SHADE_QS_EXPO, s("shade_qs_expo_t"), s("shade_qs_expo_s"))
+                new ToggleItem(BlurPrefs.KEY_SHADE_QS_EXPO, s("shade_qs_expo_t"), s("shade_qs_expo_s")),
+                new ToggleItem(BlurPrefs.KEY_TOAST_BLUR, s("toast_blur_t"), s("toast_blur_s")),
+                new ToggleItem(BlurPrefs.KEY_OVERLAY_BLUR, s("overlay_blur_t"), s("overlay_blur_s")),
+                new ToggleItem(BlurPrefs.KEY_POWER_MENU_BLUR, s("power_menu_blur_t"), s("power_menu_blur_s"))
         };
         addCategoryFolderRow(catsCard, s("sec_notif_shade"), notifItems);
         addDivider(catsCard);
@@ -1571,6 +1632,24 @@ public class SettingsActivity extends Activity {
         });
         root.addView(langCard);
 
+        // 2b. Backup & Restore section
+        addSectionTitle(root, s("sec_backup"));
+        LinearLayout backupCard = createCard();
+        addClickableRow(backupCard, s("backup_export_t"), s("backup_export_s"), "›", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startExportBackup();
+            }
+        });
+        addDivider(backupCard);
+        addClickableRow(backupCard, s("backup_import_t"), s("backup_import_s"), "›", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startImportBackup();
+            }
+        });
+        root.addView(backupCard);
+
         // 3. About section
         addSectionTitle(root, s("sec_about"));
         LinearLayout aboutCard = createCard();
@@ -1626,6 +1705,11 @@ public class SettingsActivity extends Activity {
 
         updRow.addView(updTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        mUpdateRowDot = createRedDot(dp(7));
+        LinearLayout.LayoutParams uDotLp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        uDotLp.setMarginEnd(dp(10));
+        updRow.addView(mUpdateRowDot, uDotLp);
+
         TextView updArrow = new TextView(this);
         updArrow.setText("›");
         updArrow.setTextColor(mPal.textSecondary);
@@ -1642,6 +1726,7 @@ public class SettingsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         root.addView(aboutCard);
+        updateBadgeVisuals();
     }
 
     private void openUpdateSheet() {
@@ -1941,6 +2026,11 @@ public class SettingsActivity extends Activity {
                                 statusTitleTv.setText("NothingLayer  v" + curVer);
                                 statusSubTv.setText(msg);
                                 if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
+                                mPrefs.edit()
+                                        .putLong(PREF_LAST_UPD_CHECK, System.currentTimeMillis())
+                                        .remove(PREF_AVAIL_UPD_TAG)
+                                        .apply();
+                                updateBadgeVisuals();
                             }
                         });
                     }
@@ -1960,6 +2050,11 @@ public class SettingsActivity extends Activity {
                                 statusTitleTv.setText(avail);
                                 statusSubTv.setText("v" + curVer + "  →  " + info.tagName);
                                 if (mUpdateSubTv != null) mUpdateSubTv.setText(avail);
+                                mPrefs.edit()
+                                        .putLong(PREF_LAST_UPD_CHECK, System.currentTimeMillis())
+                                        .putString(PREF_AVAIL_UPD_TAG, info.tagName)
+                                        .apply();
+                                updateBadgeVisuals();
 
                                 String localizedNotes = UpdateChecker.extractLocalizedNotes(info.notes, mLang);
                                 notesTv.setText((localizedNotes != null && !localizedNotes.isEmpty())
@@ -2910,7 +3005,7 @@ public class SettingsActivity extends Activity {
             public void run() {
                 try {
                     Process p = Runtime.getRuntime().exec(new String[]{
-                            "su", "-c", "killall com.android.systemui; am force-stop com.nothing.launcher"
+                            "su", "-c", "killall com.android.systemui com.android.systemui:screenshot; am force-stop com.nothing.launcher"
                     });
                     final int code = p.waitFor();
                     if (code != 0) {
@@ -2926,6 +3021,748 @@ public class SettingsActivity extends Activity {
                         @Override
                         public void run() {
                             Toast.makeText(SettingsActivity.this, s("toast_restart_fail"), Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void openGlassCustomizerSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        if (mGlassDialog != null && mGlassDialog.isShowing()) {
+            try { mGlassDialog.dismiss(); } catch (Throwable ignored) {}
+            mGlassDialog = null;
+        }
+
+        final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        mGlassDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (mGlassDialog == dialog) mGlassDialog = null;
+            }
+        });
+
+        Window dw = dialog.getWindow();
+        if (dw != null) {
+            dw.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            dw.setStatusBarColor(Color.TRANSPARENT);
+            dw.setNavigationBarColor(Color.TRANSPARENT);
+            dw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            if (Build.VERSION.SDK_INT >= 30) dw.setDecorFitsSystemWindows(false);
+        }
+
+        final FrameLayout scrim = new FrameLayout(this);
+        scrim.setBackgroundColor(mPal.isDark ? 0xB3000000 : 0x66000000);
+        scrim.setAlpha(0f);
+
+        final LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setShape(GradientDrawable.RECTANGLE);
+        sheetBg.setColor(mPal.bg);
+        float cr = dp(28);
+        sheetBg.setCornerRadii(new float[]{cr, cr, cr, cr, 0, 0, 0, 0});
+        sheetBg.setStroke(Math.max(1, dp(0.75f)), mPal.cardBorder);
+        sheet.setBackground(sheetBg);
+        sheet.setClickable(true);
+        sheet.setPadding(dp(20), dp(12), dp(20), dp(24));
+        scrim.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int bottom = 0;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    bottom = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
+                } else {
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                sheet.setPadding(dp(20), dp(12), dp(20), dp(24) + bottom);
+                return insets;
+            }
+        });
+
+        final boolean[] dismissing = {false};
+        final Runnable dismissAnimated = new Runnable() {
+            @Override
+            public void run() {
+                if (dismissing[0]) return;
+                dismissing[0] = true;
+                scrim.animate().alpha(0f).setDuration(180L).start();
+                sheet.animate().translationY(Math.max(sheet.getHeight(), dp(420)))
+                        .setDuration(200L)
+                        .setInterpolator(new PathInterpolator(0.3f, 0f, 1f, 1f))
+                        .withEndAction(new Runnable() {
+                            @Override
+                            public void run() {
+                                try { dialog.dismiss(); } catch (Throwable ignored) {}
+                            }
+                        }).start();
+            }
+        };
+
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissAnimated.run();
+            }
+        });
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                    dismissAnimated.run();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        // Drag handle
+        View handle = new View(this);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setShape(GradientDrawable.RECTANGLE);
+        hBg.setCornerRadius(dp(99));
+        hBg.setColor(mPal.isDark ? 0x44FFFFFF : 0x33000000);
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(14);
+        sheet.addView(handle, hlp);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(s("glass_cust_t"));
+        titleTv.setTextColor(mPal.textPrimary);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        sheet.addView(titleTv);
+
+        TextView subTv = new TextView(this);
+        subTv.setText(s("glass_cust_s"));
+        subTv.setTextColor(mPal.textSecondary);
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(3);
+        slp.bottomMargin = dp(12);
+        sheet.addView(subTv, slp);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        final List<Runnable> uiRefreshers = new ArrayList<>();
+
+        // 1. Tint mode selector (Nothing Neutral / Material You)
+        LinearLayout tintCard = createCard();
+        tintCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        TextView tintLbl = new TextView(this);
+        tintLbl.setText(s("glass_tint_t"));
+        tintLbl.setTextColor(mPal.textPrimary);
+        tintLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        tintLbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tintCard.addView(tintLbl);
+
+        LinearLayout tintRow = new LinearLayout(this);
+        tintRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(10);
+
+        final TextView btnNothing = new TextView(this);
+        final TextView btnMaterial = new TextView(this);
+        final Runnable refreshTintButtons = new Runnable() {
+            @Override
+            public void run() {
+                String cur = mPrefs.getString(BlurPrefs.KEY_GLASS_TINT_MODE, BlurPrefs.GLASS_TINT_NOTHING);
+                boolean isMat = BlurPrefs.GLASS_TINT_MATERIAL.equals(cur);
+                styleGlassPill(btnNothing, !isMat);
+                styleGlassPill(btnMaterial, isMat);
+            }
+        };
+        btnNothing.setText(s("glass_tint_nothing"));
+        btnMaterial.setText(s("glass_tint_material"));
+        btnNothing.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mPrefs.edit().putString(BlurPrefs.KEY_GLASS_TINT_MODE, BlurPrefs.GLASS_TINT_NOTHING).commit();
+                refreshTintButtons.run();
+                BlurPrefs.broadcastAll(SettingsActivity.this, mPrefs);
+            }
+        });
+        btnMaterial.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mPrefs.edit().putString(BlurPrefs.KEY_GLASS_TINT_MODE, BlurPrefs.GLASS_TINT_MATERIAL).commit();
+                refreshTintButtons.run();
+                BlurPrefs.broadcastAll(SettingsActivity.this, mPrefs);
+            }
+        });
+        LinearLayout.LayoutParams pill1 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        pill1.setMarginEnd(dp(8));
+        tintRow.addView(btnNothing, pill1);
+        tintRow.addView(btnMaterial, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        tintCard.addView(tintRow, trLp);
+        refreshTintButtons.run();
+        uiRefreshers.add(refreshTintButtons);
+        body.addView(tintCard);
+
+        // 2. Per-surface blur & density cards (each with a live preview trigger button)
+        addGlassZoneCard(body, s("glass_zone_hun"),
+                BlurPrefs.KEY_GLASS_HUN_BLUR, BlurPrefs.DEFAULT_GLASS_HUN_BLUR, 64, "dp",
+                BlurPrefs.KEY_GLASS_HUN_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { previewHunNotification(); } });
+        addGlassZoneCard(body, s("glass_zone_vol"),
+                BlurPrefs.KEY_GLASS_VOL_BLUR, BlurPrefs.DEFAULT_GLASS_VOL_BLUR, 64, "dp",
+                BlurPrefs.KEY_GLASS_VOL_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { previewVolumePanel(); } });
+        addGlassZoneCard(body, s("glass_zone_rec"),
+                BlurPrefs.KEY_GLASS_RECENTS_BLUR, BlurPrefs.DEFAULT_GLASS_RECENTS_BLUR, 64, "dp",
+                BlurPrefs.KEY_GLASS_RECENTS_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { runRootKeyevent("KEYCODE_APP_SWITCH"); } });
+        addGlassZoneCard(body, s("glass_zone_wid"),
+                BlurPrefs.KEY_GLASS_WIDGET_BLUR, BlurPrefs.DEFAULT_GLASS_WIDGET_BLUR, 35, "",
+                BlurPrefs.KEY_GLASS_WIDGET_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { previewHomeScreen(); } });
+        addGlassZoneCard(body, s("glass_zone_toast"),
+                BlurPrefs.KEY_GLASS_TOAST_BLUR, BlurPrefs.DEFAULT_GLASS_TOAST_BLUR, 64, "dp",
+                BlurPrefs.KEY_GLASS_TOAST_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { previewToast(); } });
+        addGlassZoneCard(body, s("glass_zone_power"),
+                BlurPrefs.KEY_GLASS_POWER_BLUR, BlurPrefs.DEFAULT_GLASS_POWER_BLUR, 64, "dp",
+                BlurPrefs.KEY_GLASS_POWER_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { runRootKeyevent("--longpress 26"); } });
+        addGlassZoneCard(body, s("glass_zone_overlay"),
+                BlurPrefs.KEY_GLASS_OVERLAY_BLUR, BlurPrefs.DEFAULT_GLASS_OVERLAY_BLUR, 64, "dp",
+                BlurPrefs.KEY_GLASS_OVERLAY_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY, uiRefreshers,
+                new Runnable() { @Override public void run() { runRootKeyevent("120"); } });
+
+        sv.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int maxScrollH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.56f);
+        sheet.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxScrollH));
+
+        // Reset defaults button
+        TextView resetBtn = new TextView(this);
+        resetBtn.setText(s("glass_reset_btn"));
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setTextColor(mPal.textPrimary);
+        resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        resetBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        GradientDrawable rMask = makeRoundedBg(Color.WHITE, 0, dp(999));
+        resetBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple),
+                makeRoundedBg(mPal.btnBg, mPal.cardBorder, dp(999)), rMask));
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                mPrefs.edit()
+                        .putString(BlurPrefs.KEY_GLASS_TINT_MODE, BlurPrefs.GLASS_TINT_NOTHING)
+                        .putInt(BlurPrefs.KEY_GLASS_HUN_BLUR, BlurPrefs.DEFAULT_GLASS_HUN_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_HUN_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .putInt(BlurPrefs.KEY_GLASS_VOL_BLUR, BlurPrefs.DEFAULT_GLASS_VOL_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_VOL_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .putInt(BlurPrefs.KEY_GLASS_RECENTS_BLUR, BlurPrefs.DEFAULT_GLASS_RECENTS_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_RECENTS_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .putInt(BlurPrefs.KEY_GLASS_WIDGET_BLUR, BlurPrefs.DEFAULT_GLASS_WIDGET_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_WIDGET_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .putInt(BlurPrefs.KEY_GLASS_TOAST_BLUR, BlurPrefs.DEFAULT_GLASS_TOAST_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_TOAST_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .putInt(BlurPrefs.KEY_GLASS_POWER_BLUR, BlurPrefs.DEFAULT_GLASS_POWER_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_POWER_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .putInt(BlurPrefs.KEY_GLASS_OVERLAY_BLUR, BlurPrefs.DEFAULT_GLASS_OVERLAY_BLUR)
+                        .putInt(BlurPrefs.KEY_GLASS_OVERLAY_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY)
+                        .commit();
+                for (Runnable r : uiRefreshers) r.run();
+                BlurPrefs.broadcastAll(SettingsActivity.this, mPrefs);
+                Toast.makeText(SettingsActivity.this, s("glass_reset_ok"), Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        rlp.topMargin = dp(12);
+        sheet.addView(resetBtn, rlp);
+
+        FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        scrim.addView(sheet, sheetLp);
+        dialog.setContentView(scrim);
+        dialog.show();
+
+        sheet.setTranslationY(dp(420));
+        sheet.post(new Runnable() {
+            @Override
+            public void run() {
+                scrim.animate().alpha(1f).setDuration(200L).start();
+                sheet.animate().translationY(0f).setDuration(260L)
+                        .setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f)).start();
+            }
+        });
+    }
+
+    private void styleGlassPill(TextView btn, boolean active) {
+        btn.setGravity(Gravity.CENTER);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        btn.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
+        btn.setTextColor(active ? mPal.navTextActive : mPal.textPrimary);
+        int bg = active ? mPal.navPillActive : mPal.btnBg;
+        int stroke = active ? 0 : mPal.cardBorder;
+        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple),
+                makeRoundedBg(bg, stroke, dp(999)), makeRoundedBg(Color.WHITE, 0, dp(999))));
+    }
+
+    private void addGlassZoneCard(
+            LinearLayout parent,
+            String zoneTitle,
+            final String blurKey, final int blurDef, final int blurMax, final String blurUnit,
+            final String opKey, final int opDef,
+            List<Runnable> refreshers,
+            final Runnable previewAction
+    ) {
+        LinearLayout card = createCard();
+        card.setPadding(dp(16), dp(14), dp(16), dp(12));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(10);
+
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hdr = new TextView(this);
+        hdr.setText(zoneTitle);
+        hdr.setTextColor(mPal.textPrimary);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        hdr.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (previewAction != null) {
+            TextView prevBtn = new TextView(this);
+            prevBtn.setText("\u25B6 " + s("glass_preview_btn"));
+            prevBtn.setGravity(Gravity.CENTER);
+            prevBtn.setTextColor(mPal.textPrimary);
+            prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            prevBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            prevBtn.setPadding(dp(11), dp(5), dp(11), dp(5));
+            prevBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(mPal.ripple),
+                    makeRoundedBg(mPal.btnBg, mPal.cardBorder, dp(999)),
+                    makeRoundedBg(Color.WHITE, 0, dp(999))));
+            prevBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    previewAction.run();
+                }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.leftMargin = dp(8);
+            hdrRow.addView(prevBtn, plp);
+        }
+        card.addView(hdrRow);
+
+        addGlassSliderRow(card, s("glass_blur_lbl"), blurKey, blurDef, blurMax, blurUnit, refreshers);
+        addGlassSliderRow(card, s("glass_opacity_lbl"), opKey, opDef, 100, "%", refreshers);
+
+        parent.addView(card, clp);
+    }
+
+    private void previewHunNotification() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7001);
+                return;
+            }
+            android.app.NotificationManager nm = (android.app.NotificationManager)
+                    getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            final String chId = "nothinglayer_hun_preview";
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        chId, "NothingLayer Preview", android.app.NotificationManager.IMPORTANCE_HIGH);
+                ch.enableVibration(false);
+                ch.setSound(null, null);
+                nm.createNotificationChannel(ch);
+            }
+            android.app.Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
+                    ? new android.app.Notification.Builder(this, chId)
+                    : new android.app.Notification.Builder(this);
+            int iconRes = getApplicationInfo().icon;
+            if (iconRes == 0) iconRes = android.R.drawable.ic_dialog_info;
+            nb.setSmallIcon(iconRes)
+                    .setContentTitle(s("glass_preview_hun_title"))
+                    .setContentText(s("glass_preview_hun_text"))
+                    .setAutoCancel(true)
+                    .setDefaults(0);
+            if (Build.VERSION.SDK_INT >= 26) {
+                nb.setTimeoutAfter(4000L);
+            }
+            nm.cancel(7701);
+            nm.notify(7701, nb.build());
+        } catch (Throwable ignored) {}
+    }
+
+    private void previewVolumePanel() {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager)
+                    getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.ADJUST_SAME,
+                        android.media.AudioManager.FLAG_SHOW_UI);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void previewHomeScreen() {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(home);
+        } catch (Throwable ignored) {}
+    }
+
+    private void previewToast() {
+        Toast.makeText(this, s("glass_preview_toast_text"), Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 7001 && grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            previewHunNotification();
+        }
+    }
+
+    private void runRootKeyevent(final String keyArg) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                try {
+                    Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "input keyevent " + keyArg});
+                    ok = (p.waitFor() == 0);
+                } catch (Throwable ignored) {}
+                if (!ok) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(SettingsActivity.this, "Root (su) required", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void addGlassSliderRow(
+            LinearLayout card,
+            String label,
+            final String key,
+            final int defVal,
+            int maxVal,
+            final String unit,
+            List<Runnable> refreshers
+    ) {
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(10);
+
+        TextView lblTv = new TextView(this);
+        lblTv.setText(label);
+        lblTv.setTextColor(mPal.textSecondary);
+        lblTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        top.addView(lblTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView valTv = new TextView(this);
+        valTv.setTextColor(mPal.textPrimary);
+        valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        valTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        top.addView(valTv);
+        card.addView(top, tlp);
+
+        final SeekBar sb = new SeekBar(this);
+        sb.setMax(maxVal);
+        sb.setProgressTintList(ColorStateList.valueOf(mPal.accent));
+        sb.setThumbTintList(ColorStateList.valueOf(mPal.accent));
+        final Runnable sync = new Runnable() {
+            @Override
+            public void run() {
+                int v = mPrefs.getInt(key, defVal);
+                sb.setProgress(v);
+                valTv.setText(unit.isEmpty() ? String.valueOf(v) : (v + " " + unit));
+            }
+        };
+        sync.run();
+        refreshers.add(sync);
+
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                valTv.setText(unit.isEmpty() ? String.valueOf(progress) : (progress + " " + unit));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                mPrefs.edit().putInt(key, seekBar.getProgress()).commit();
+                BlurPrefs.broadcastAll(SettingsActivity.this, mPrefs);
+            }
+        });
+        card.addView(sb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private View createRedDot(int sizePx) {
+        View dot = new View(this);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.OVAL);
+        gd.setColor(NOTHING_RED_DOT);
+        dot.setBackground(gd);
+        dot.setVisibility(View.GONE);
+        return dot;
+    }
+
+    private void updateBadgeVisuals() {
+        String tag = (mPrefs != null) ? mPrefs.getString(PREF_AVAIL_UPD_TAG, "") : "";
+        boolean hasUpdate = tag != null && !tag.isEmpty()
+                && UpdateChecker.compareVersions(tag, getVersionName()) > 0;
+        if (mSettingsBadgeDot != null) {
+            mSettingsBadgeDot.setVisibility(hasUpdate ? View.VISIBLE : View.GONE);
+        }
+        if (mUpdateRowDot != null) {
+            mUpdateRowDot.setVisibility(hasUpdate ? View.VISIBLE : View.GONE);
+        }
+        if (mUpdateSubTv != null && hasUpdate) {
+            try {
+                mUpdateSubTv.setText(String.format(Locale.US, s("upd_badge_s"), tag));
+            } catch (Throwable ignored) {
+                mUpdateSubTv.setText(s("upd_avail_title") + tag);
+            }
+        }
+    }
+
+    private void maybeRunSilentUpdateCheck() {
+        if (mPrefs == null) return;
+        updateBadgeVisuals();
+        long now = System.currentTimeMillis();
+        long last = mPrefs.getLong(PREF_LAST_UPD_CHECK, 0L);
+        if (now - last < UPDATE_CHECK_INTERVAL_MS) return;
+
+        final String curVer = getVersionName();
+        UpdateChecker.checkLatest(curVer, new UpdateChecker.CheckCallback() {
+            @Override
+            public void onUpToDate(String latestTag) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed() || mPrefs == null) return;
+                        mPrefs.edit()
+                                .putLong(PREF_LAST_UPD_CHECK, System.currentTimeMillis())
+                                .remove(PREF_AVAIL_UPD_TAG)
+                                .apply();
+                        updateBadgeVisuals();
+                    }
+                });
+            }
+
+            @Override
+            public void onUpdateAvailable(final UpdateChecker.ReleaseInfo info) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed() || mPrefs == null) return;
+                        mPrefs.edit()
+                                .putLong(PREF_LAST_UPD_CHECK, System.currentTimeMillis())
+                                .putString(PREF_AVAIL_UPD_TAG, info.tagName)
+                                .apply();
+                        updateBadgeVisuals();
+                    }
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                // Silent check: ignore offline/network errors without bothering the user
+            }
+        });
+    }
+
+    private void startExportBackup() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/json");
+            intent.putExtra(Intent.EXTRA_TITLE, "NothingLayer_backup.json");
+            startActivityForResult(intent, REQ_EXPORT_BACKUP);
+        } catch (Throwable t) {
+            Toast.makeText(this, s("backup_error"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startImportBackup() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+            startActivityForResult(intent, REQ_IMPORT_BACKUP);
+        } catch (Throwable t) {
+            Toast.makeText(this, s("backup_error"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT_BACKUP) {
+            exportBackupToUri(uri);
+        } else if (requestCode == REQ_IMPORT_BACKUP) {
+            importBackupFromUri(uri);
+        }
+    }
+
+    private void exportBackupToUri(Uri uri) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("app", "NothingLayer");
+            root.put("version", getVersionName());
+            root.put("exported_at", System.currentTimeMillis());
+
+            JSONObject prefsJson = new JSONObject();
+            Map<String, ?> all = mPrefs.getAll();
+            for (Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                Object v = e.getValue();
+                if (k == null || v == null || k.startsWith("_internal_")) continue;
+                JSONObject item = new JSONObject();
+                if (v instanceof Boolean) {
+                    item.put("t", "b");
+                    item.put("v", v);
+                } else if (v instanceof Integer) {
+                    item.put("t", "i");
+                    item.put("v", v);
+                } else if (v instanceof Long) {
+                    item.put("t", "l");
+                    item.put("v", v);
+                } else if (v instanceof Float) {
+                    item.put("t", "f");
+                    item.put("v", ((Float) v).doubleValue());
+                } else if (v instanceof String) {
+                    item.put("t", "s");
+                    item.put("v", v);
+                } else {
+                    continue;
+                }
+                prefsJson.put(k, item);
+            }
+            root.put("prefs", prefsJson);
+
+            final byte[] bytes = root.toString(2).getBytes(StandardCharsets.UTF_8);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    boolean ok = false;
+                    try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (os == null) throw new IllegalStateException("null stream");
+                        os.write(bytes);
+                        os.flush();
+                        ok = true;
+                    } catch (Throwable ignored) {}
+                    final boolean success = ok;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(SettingsActivity.this,
+                                    s(success ? "backup_export_ok" : "backup_error"),
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            }).start();
+        } catch (Throwable t) {
+            Toast.makeText(this, s("backup_error"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importBackupFromUri(final Uri uri) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final int maxBytes = 256 * 1024;
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                    try (InputStream is = getContentResolver().openInputStream(uri)) {
+                        if (is == null) throw new IllegalStateException("null stream");
+                        byte[] buf = new byte[4096];
+                        int n;
+                        int total = 0;
+                        while ((n = is.read(buf)) != -1) {
+                            total += n;
+                            if (total > maxBytes) throw new IllegalStateException("backup too large");
+                            baos.write(buf, 0, n);
+                        }
+                    }
+                    final JSONObject root = new JSONObject(baos.toString("UTF-8"));
+                    if (!"NothingLayer".equals(root.optString("app"))) {
+                        throw new IllegalStateException("wrong app");
+                    }
+                    final JSONObject prefsJson = root.getJSONObject("prefs");
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                SharedPreferences.Editor ed = mPrefs.edit();
+                                // Remove existing user keys first so settings that were at default during export reset cleanly
+                                for (String existingKey : mPrefs.getAll().keySet()) {
+                                    if (existingKey != null && !existingKey.startsWith("_internal_")) {
+                                        ed.remove(existingKey);
+                                    }
+                                }
+                                Iterator<String> keys = prefsJson.keys();
+                                while (keys.hasNext()) {
+                                    String k = keys.next();
+                                    if (k == null || k.startsWith("_internal_")) continue;
+                                    JSONObject item = prefsJson.optJSONObject(k);
+                                    if (item == null) continue;
+                                    String t = item.optString("t");
+                                    if ("b".equals(t)) {
+                                        ed.putBoolean(k, item.optBoolean("v"));
+                                    } else if ("i".equals(t)) {
+                                        ed.putInt(k, item.optInt("v"));
+                                    } else if ("l".equals(t)) {
+                                        ed.putLong(k, item.optLong("v"));
+                                    } else if ("f".equals(t)) {
+                                        ed.putFloat(k, (float) item.optDouble("v"));
+                                    } else if ("s".equals(t)) {
+                                        ed.putString(k, item.optString("v", ""));
+                                    }
+                                }
+                                ed.apply();
+                                LiveIconGenerator.clearCache();
+                                BlurPrefs.broadcastAll(SettingsActivity.this, mPrefs);
+                                rebuildUi();
+                                Toast.makeText(SettingsActivity.this, s("backup_import_ok"), Toast.LENGTH_SHORT).show();
+                            } catch (Throwable t) {
+                                Toast.makeText(SettingsActivity.this, s("backup_error"), Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    });
+                } catch (Throwable t) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(SettingsActivity.this, s("backup_error"), Toast.LENGTH_SHORT).show();
                         }
                     });
                 }

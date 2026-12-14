@@ -330,6 +330,9 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile boolean sPrefLockscreenNotifications = true;
     private static volatile boolean sPrefHunBlur = true;
     private static volatile boolean sPrefVolumeBlur = true;
+    private static volatile boolean sPrefToastBlur = true;
+    private static volatile boolean sPrefOverlayBlur = true;
+    private static volatile boolean sPrefPowerMenuBlur = true;
     private static volatile boolean sPrefRecentsPill = true;
     private static volatile boolean sPrefRecentsMenu = true;
     private static volatile boolean sPrefRecentsClearAll = true;
@@ -389,6 +392,9 @@ public class XposedInit implements IXposedHookLoadPackage {
             sPrefLockscreenNotifications = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_LOCKSCREEN_NOTIFICATIONS, true);
             sPrefHunBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_HUN_BLUR, true);
             sPrefVolumeBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_VOLUME_BLUR, true);
+            sPrefToastBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_TOAST_BLUR, true);
+            sPrefOverlayBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_OVERLAY_BLUR, true);
+            sPrefPowerMenuBlur = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_POWER_MENU_BLUR, true);
             sPrefRecentsPill = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_PILL, true);
             sPrefRecentsMenu = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_MENU, true);
             sPrefRecentsClearAll = (Boolean) XposedHelpers.callMethod(xsp, "getBoolean", BlurPrefs.KEY_RECENTS_CLEAR_ALL, true);
@@ -451,10 +457,28 @@ public class XposedInit implements IXposedHookLoadPackage {
             LockscreenAnimHooks.updatePrefs(sPrefLsWidgetAodCrossfade, sPrefLsUnlockZoom, sPrefLsWakeAnim);
             BouncerHooks.updatePrefs(sPrefBouncerMsgSize, sPrefBouncerPinPad, sPrefBouncerPinDots,
                     sPrefBouncerEmergency, sPrefBouncerSwipe, sPrefAodWakeLean);
+            SystemGlassHooks.updatePrefs(sPrefToastBlur, sPrefOverlayBlur, sPrefPowerMenuBlur);
             IconsBlurHook.updatePrefs(
                     sPrefIconsWorkspaceBlur, sPrefIconsFolderBlur, sPrefIconsDragBlur, sPrefIconsAllAppsMono,
                     sPrefIconGenEnabled, sPrefIconGenStyle, sPrefIconGenScale, sPrefIconGenContrast, sPrefIconGenOverrides
             );
+            String gTint = (String) XposedHelpers.callMethod(xsp, "getString", BlurPrefs.KEY_GLASS_TINT_MODE, BlurPrefs.GLASS_TINT_NOTHING);
+            int gHunB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_HUN_BLUR, BlurPrefs.DEFAULT_GLASS_HUN_BLUR);
+            int gHunO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_HUN_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            int gVolB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_VOL_BLUR, BlurPrefs.DEFAULT_GLASS_VOL_BLUR);
+            int gVolO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_VOL_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            int gRecB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_RECENTS_BLUR, BlurPrefs.DEFAULT_GLASS_RECENTS_BLUR);
+            int gRecO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_RECENTS_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            int gWidB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_WIDGET_BLUR, BlurPrefs.DEFAULT_GLASS_WIDGET_BLUR);
+            int gWidO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_WIDGET_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            GlassStyleConfig.updateLive(gTint, gHunB, gHunO, gVolB, gVolO, gRecB, gRecO, gWidB, gWidO);
+            int gToastB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_TOAST_BLUR, BlurPrefs.DEFAULT_GLASS_TOAST_BLUR);
+            int gToastO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_TOAST_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            int gPowerB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_POWER_BLUR, BlurPrefs.DEFAULT_GLASS_POWER_BLUR);
+            int gPowerO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_POWER_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            int gOverB = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_OVERLAY_BLUR, BlurPrefs.DEFAULT_GLASS_OVERLAY_BLUR);
+            int gOverO = (Integer) XposedHelpers.callMethod(xsp, "getInt", BlurPrefs.KEY_GLASS_OVERLAY_OPACITY, BlurPrefs.DEFAULT_GLASS_OPACITY);
+            GlassStyleConfig.updateSystemGlass(gToastB, gToastO, gPowerB, gPowerO, gOverB, gOverO);
         } catch (Throwable ignored) {}
     }
 
@@ -473,6 +497,9 @@ public class XposedInit implements IXposedHookLoadPackage {
                         sPrefLockscreenNotifications = intent.getBooleanExtra(BlurPrefs.KEY_LOCKSCREEN_NOTIFICATIONS, sPrefLockscreenNotifications);
                         sPrefHunBlur = intent.getBooleanExtra(BlurPrefs.KEY_HUN_BLUR, sPrefHunBlur);
                         sPrefVolumeBlur = intent.getBooleanExtra(BlurPrefs.KEY_VOLUME_BLUR, sPrefVolumeBlur);
+                        sPrefToastBlur = intent.getBooleanExtra(BlurPrefs.KEY_TOAST_BLUR, sPrefToastBlur);
+                        sPrefOverlayBlur = intent.getBooleanExtra(BlurPrefs.KEY_OVERLAY_BLUR, sPrefOverlayBlur);
+                        sPrefPowerMenuBlur = intent.getBooleanExtra(BlurPrefs.KEY_POWER_MENU_BLUR, sPrefPowerMenuBlur);
                         sPrefRecentsPill = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_PILL, sPrefRecentsPill);
                         sPrefRecentsMenu = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_MENU, sPrefRecentsMenu);
                         sPrefRecentsClearAll = intent.getBooleanExtra(BlurPrefs.KEY_RECENTS_CLEAR_ALL, sPrefRecentsClearAll);
@@ -527,12 +554,33 @@ public class XposedInit implements IXposedHookLoadPackage {
                         LockscreenAnimHooks.updatePrefs(sPrefLsWidgetAodCrossfade, sPrefLsUnlockZoom, sPrefLsWakeAnim);
                         BouncerHooks.updatePrefs(sPrefBouncerMsgSize, sPrefBouncerPinPad, sPrefBouncerPinDots,
                                 sPrefBouncerEmergency, sPrefBouncerSwipe, sPrefAodWakeLean);
+                        SystemGlassHooks.updatePrefs(sPrefToastBlur, sPrefOverlayBlur, sPrefPowerMenuBlur);
                         try {
                             IconsBlurHook.updatePrefs(
                                     sPrefIconsWorkspaceBlur, sPrefIconsFolderBlur, sPrefIconsDragBlur, sPrefIconsAllAppsMono,
                                     sPrefIconGenEnabled, sPrefIconGenStyle, sPrefIconGenScale, sPrefIconGenContrast, sPrefIconGenOverrides
                             );
                         } catch (Throwable ignored) {}
+                        String gTint = intent.getStringExtra(BlurPrefs.KEY_GLASS_TINT_MODE);
+                        if (gTint == null) gTint = GlassStyleConfig.sTintMode;
+                        int gHunB = intent.getIntExtra(BlurPrefs.KEY_GLASS_HUN_BLUR, GlassStyleConfig.sHunBlurDp);
+                        int gHunO = intent.getIntExtra(BlurPrefs.KEY_GLASS_HUN_OPACITY, GlassStyleConfig.sHunOpacity);
+                        int gVolB = intent.getIntExtra(BlurPrefs.KEY_GLASS_VOL_BLUR, GlassStyleConfig.sVolBlurDp);
+                        int gVolO = intent.getIntExtra(BlurPrefs.KEY_GLASS_VOL_OPACITY, GlassStyleConfig.sVolOpacity);
+                        int gRecB = intent.getIntExtra(BlurPrefs.KEY_GLASS_RECENTS_BLUR, GlassStyleConfig.sRecentsBlurDp);
+                        int gRecO = intent.getIntExtra(BlurPrefs.KEY_GLASS_RECENTS_OPACITY, GlassStyleConfig.sRecentsOpacity);
+                        int gWidB = intent.getIntExtra(BlurPrefs.KEY_GLASS_WIDGET_BLUR, GlassStyleConfig.sWidgetBlurRadius);
+                        int gWidO = intent.getIntExtra(BlurPrefs.KEY_GLASS_WIDGET_OPACITY, GlassStyleConfig.sWidgetOpacity);
+                        boolean widgetBlurChanged = GlassStyleConfig.updateLive(
+                                gTint, gHunB, gHunO, gVolB, gVolO, gRecB, gRecO, gWidB, gWidO);
+                        int gToastB = intent.getIntExtra(BlurPrefs.KEY_GLASS_TOAST_BLUR, GlassStyleConfig.sToastBlurDp);
+                        int gToastO = intent.getIntExtra(BlurPrefs.KEY_GLASS_TOAST_OPACITY, GlassStyleConfig.sToastOpacity);
+                        int gPowerB = intent.getIntExtra(BlurPrefs.KEY_GLASS_POWER_BLUR, GlassStyleConfig.sPowerBlurDp);
+                        int gPowerO = intent.getIntExtra(BlurPrefs.KEY_GLASS_POWER_OPACITY, GlassStyleConfig.sPowerOpacity);
+                        int gOverB = intent.getIntExtra(BlurPrefs.KEY_GLASS_OVERLAY_BLUR, GlassStyleConfig.sOverlayBlurDp);
+                        int gOverO = intent.getIntExtra(BlurPrefs.KEY_GLASS_OVERLAY_OPACITY, GlassStyleConfig.sOverlayOpacity);
+                        GlassStyleConfig.updateSystemGlass(gToastB, gToastO, gPowerB, gPowerO, gOverB, gOverO);
+                        try { refreshWidgetFrostedBackdrops(widgetBlurChanged); } catch (Throwable ignored) {}
                         // Trigger immediate visual refresh in whichever process received the broadcast
                         try { invalidateNotificationStack(); } catch (Throwable ignored) {}
                         try {
@@ -678,6 +726,8 @@ public class XposedInit implements IXposedHookLoadPackage {
         LockscreenAnimHooks.initSystemUI(cl);
         BouncerHooks.initSystemUI(cl);
         NavigationHooks.initSystemUI(cl);
+        SystemGlassHooks.initSystemUI(cl);
+        hookFrostedWidgets(cl);
 
         // 1. Enable SystemUI Lockscreen Blur Feature Flags
         try {
@@ -2752,7 +2802,22 @@ public class XposedInit implements IXposedHookLoadPackage {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                     if (param.thisObject instanceof View) {
-                        sAllNotificationBackgrounds.add((View) param.thisObject);
+                        View v = (View) param.thisObject;
+                        sAllNotificationBackgrounds.add(v);
+                        if (!Boolean.TRUE.equals(v.getTag(TAG_KEY_BG_REGISTERED))) {
+                            v.setTag(TAG_KEY_BG_REGISTERED, Boolean.TRUE);
+                            v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                                @Override
+                                public void onViewAttachedToWindow(View attached) {
+                                    sAllNotificationBackgrounds.add(attached);
+                                }
+
+                                @Override
+                                public void onViewDetachedFromWindow(View detached) {
+                                    detachNotifBgView(detached);
+                                }
+                            });
+                        }
                     }
                 }
             };
@@ -2760,21 +2825,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                     if (param.thisObject instanceof View) {
-                        View v = (View) param.thisObject;
-                        synchronized (sHunPreDrawListeners) {
-                            ViewTreeObserver.OnPreDrawListener l = sHunPreDrawListeners.remove(v);
-                            if (l != null) {
-                                try {
-                                    ViewTreeObserver vto = v.getViewTreeObserver();
-                                    if (vto != null && vto.isAlive()) {
-                                        vto.removeOnPreDrawListener(l);
-                                    }
-                                } catch (Throwable ignored) {}
-                            }
-                        }
-                        cleanupBlur(v);
-                        v.setTag(TAG_KEY_BG_REGISTERED, null);
-                        sAllNotificationBackgrounds.remove(v);
+                        detachNotifBgView((View) param.thisObject);
                     }
                 }
             };
@@ -3008,6 +3059,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 return;
             }
             if (mBlurDrawable != null) {
+                mBlurDrawable.setBounds(getBounds());
                 mBlurDrawable.draw(canvas);
             }
             super.draw(canvas);
@@ -3049,7 +3101,9 @@ public class XposedInit implements IXposedHookLoadPackage {
                         } catch (Throwable ignored) {}
                     }
                     int cornerRadius = sVolCornerRadiusPx;
-                    int blurRadius = sVolBlurRadiusPx;
+                    int blurRadius = (GlassStyleConfig.sVolBlurDp == BlurPrefs.DEFAULT_GLASS_VOL_BLUR)
+                            ? sVolBlurRadiusPx
+                            : Math.round(GlassStyleConfig.sVolBlurDp * res.getDisplayMetrics().density);
 
                     if (capsuleView.getWidth() > 0) {
                         int halfW = capsuleView.getWidth() / 2;
@@ -3058,6 +3112,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                         }
                     }
 
+                    GlassStyleConfig.disableForceDark(capsuleView);
                     Drawable currentBg = capsuleView.getBackground();
 
                     // 1. If already a BlurredCapsuleDrawable, update its blur & tint parameters
@@ -3104,7 +3159,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 final WeakReference<View> capRef = new WeakReference<>(capsuleView);
                                 final boolean isMainVolBg = (sIdVolumeBg > 0 && capsuleView.getId() == sIdVolumeBg);
                                 final int minVolHeightPx = Math.round(95.0f * density);
-                                final int[] reapplyGuard = new int[]{0};
+                                final boolean[] reapplyPending = new boolean[]{false};
 
                                 final ViewTreeObserver.OnPreDrawListener volSyncListener = new ViewTreeObserver.OnPreDrawListener() {
                                     @Override
@@ -3113,12 +3168,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                                         if (cv == null || !cv.isAttachedToWindow()) return true;
                                         Drawable curBg = cv.getBackground();
                                         if (!(curBg instanceof BlurredCapsuleDrawable)) {
-                                            if (sPrefVolumeBlur && reapplyGuard[0] < 3) {
-                                                reapplyGuard[0]++;
+                                            if (sPrefVolumeBlur && !reapplyPending[0]) {
+                                                reapplyPending[0] = true;
                                                 final View targetCv = cv;
                                                 cv.post(new Runnable() {
                                                     @Override
                                                     public void run() {
+                                                        reapplyPending[0] = false;
                                                         if (sPrefVolumeBlur && targetCv.isAttachedToWindow()
                                                                 && !(targetCv.getBackground() instanceof BlurredCapsuleDrawable)) {
                                                             setupVolumeCapsuleBlur(targetCv, tintColor, strokeWidth, strokeColor);
@@ -3128,7 +3184,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                             }
                                             return true;
                                         }
-                                        reapplyGuard[0] = 0;
+                                        reapplyPending[0] = false;
                                         BlurredCapsuleDrawable bd = (BlurredCapsuleDrawable) curBg;
                                         if (!sPrefVolumeBlur) {
                                             bd.setSyncAlpha(0);
@@ -3159,7 +3215,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                                 capsuleView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                                     @Override
                                     public void onViewAttachedToWindow(View v) {
-                                        reapplyGuard[0] = 0;
+                                        reapplyPending[0] = false;
                                         ViewTreeObserver curVto = v.getViewTreeObserver();
                                         if (curVto != null && curVto.isAlive()) {
                                             curVto.removeOnPreDrawListener(volSyncListener);
@@ -3259,8 +3315,8 @@ public class XposedInit implements IXposedHookLoadPackage {
         int uiMode = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean isDark = (uiMode == Configuration.UI_MODE_NIGHT_YES);
 
-        int tintColor = getFrostedBackdropColor(ctx, isDark);
-        int strokeColor = isDark ? 0x28FFFFFF : 0x35FFFFFF;
+        int tintColor = GlassStyleConfig.adjustTintColor(ctx, getFrostedBackdropColor(ctx, isDark), isDark, GlassStyleConfig.sVolOpacity);
+        int strokeColor = isDark ? GlassStyleConfig.VOLUME_STROKE_COLOR_DARK : GlassStyleConfig.VOLUME_STROKE_COLOR_LIGHT;
         int strokeWidth = Math.max(2, Math.round(1.0f * ctx.getResources().getDisplayMetrics().density));
 
         if (sIdVolumeBg <= 0) {
@@ -3432,9 +3488,13 @@ public class XposedInit implements IXposedHookLoadPackage {
             if (sNsslView != null) {
                 sNsslView.setAlpha(1.0f);
             }
-            if (sNotificationBlursCleared) {
+            if (sNotificationBlursCleared || oldState != 1) {
                 sNotificationBlursCleared = false;
                 invalidateNotificationStack();
+                Handler h = getMainHandler();
+                if (h != null) {
+                    h.postDelayed(sInvalidateNotificationStackRunnable, 120L);
+                }
             }
         }
     }
@@ -3492,6 +3552,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
 
         // Get or create FrostedBackdropDrawable for this lockscreen card
+        GlassStyleConfig.disableForceDark(bgView);
         Drawable frosted = (Drawable) bgView.getTag(TAG_KEY_FROSTED_DRAWABLE);
         if (frosted == null && backdropProvider != null && drawableClass != null && ctx != null) {
             try {
@@ -3711,13 +3772,15 @@ public class XposedInit implements IXposedHookLoadPackage {
         int blurBottom = Math.max(blurTop, drawBottom + leadY + leadBot);
 
         // 3. Draw live window background blur
+        GlassStyleConfig.disableForceDark(bgView);
         int alpha255 = Math.max(0, Math.min(255, Math.round(255 * combinedAlpha)));
         if (blurDrawable != null) {
-            if (blurBottom - blurTop <= 1 || blurRight - blurLeft <= 1 || alpha255 <= 0) {
+            if (blurBottom - blurTop <= 1 || blurRight - blurLeft <= 1 || alpha255 <= 0
+                    || !bgView.isShown() || (row != null && !row.isShown())) {
                 blurDrawable.setAlpha(0);
                 blurDrawable.setVisible(false, false);
             } else {
-                int blurRadius = Math.round(26.0f * densityF);
+                int blurRadius = Math.round(GlassStyleConfig.sHunBlurDp * densityF);
                 float blurMaxRadius = (blurBottom - blurTop) / 2.0f;
                 float effTopRadius = Math.min(topRadius, blurMaxRadius);
                 float effBottomRadius = Math.min(bottomRadius, blurMaxRadius);
@@ -3760,8 +3823,12 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
 
         // 4. Render authentic Nothing OS translucent Lucent frosted tint over the blur
-        int frostedColor = getFrostedBackdropColor(ctx, isDark);
+        int frostedColor = GlassStyleConfig.adjustTintColor(ctx, getFrostedBackdropColor(ctx, isDark), isDark, GlassStyleConfig.sHunOpacity);
         int baseTintAlpha = Color.alpha(frostedColor);
+        if (!isDark && GlassStyleConfig.sHunOpacity == BlurPrefs.DEFAULT_GLASS_OPACITY) {
+            baseTintAlpha = Math.min(GlassStyleConfig.HUN_LIGHT_TINT_ALPHA_MAX,
+                    baseTintAlpha + GlassStyleConfig.HUN_LIGHT_TINT_ALPHA_BOOST);
+        }
         int animTintAlpha = Math.round(baseTintAlpha * combinedAlpha);
         if (animTintAlpha > 0) {
             glassTintPaint.setColor((frostedColor & 0x00FFFFFF) | (animTintAlpha << 24));
@@ -3799,11 +3866,11 @@ public class XposedInit implements IXposedHookLoadPackage {
                     || bc.r != drawRight || bc.b != drawBottom
                     || bc.dark != isDark) {
                 int[] gradColors = isDark
-                        ? new int[]{0x64FFFFFF, 0x20FFFFFF, 0x36FFFFFF}
-                        : new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
+                        ? GlassStyleConfig.HUN_BORDER_COLORS_DARK
+                        : GlassStyleConfig.HUN_BORDER_COLORS_LIGHT;
                 bc.grad = new LinearGradient(
                         drawLeft, drawTop, drawRight, drawBottom,
-                        gradColors, new float[]{0.0f, 0.48f, 1.0f}, Shader.TileMode.CLAMP);
+                        gradColors, GlassStyleConfig.BORDER_GRADIENT_STOPS, Shader.TileMode.CLAMP);
                 bc.l = drawLeft;
                 bc.t = drawTop;
                 bc.r = drawRight;
@@ -3965,25 +4032,61 @@ public class XposedInit implements IXposedHookLoadPackage {
         private final Rect mClipTmp = new Rect();
         private int mLastClipL = Integer.MIN_VALUE, mLastClipT = Integer.MIN_VALUE;
         private int mLastClipR = Integer.MIN_VALUE, mLastClipB = Integer.MIN_VALUE;
+        private boolean mBlurHidden = false;
+        private final WeakReference<ViewTreeObserver> mVtoRef;
 
         HunPreDrawListener(View bgView, View row) {
             mBgViewRef = new WeakReference<>(bgView);
             mRowRef = new WeakReference<>(row);
+            mVtoRef = new WeakReference<>(bgView != null ? bgView.getViewTreeObserver() : null);
+        }
+
+        private void selfRemove() {
+            ViewTreeObserver vto = mVtoRef.get();
+            if (vto != null && vto.isAlive()) {
+                try { vto.removeOnPreDrawListener(this); } catch (Throwable ignored) {}
+            }
+        }
+
+        private void hideHunBlur(View bgView) {
+            mBlurHidden = true;
+            mLastY = Float.NaN;
+            mLastAlpha = Float.NaN;
+            if (bgView == null) return;
+            Object bd = bgView.getTag(TAG_KEY_BLUR_DRAWABLE);
+            if (bd instanceof Drawable) {
+                Drawable d = (Drawable) bd;
+                d.setAlpha(0);
+                d.setVisible(false, false);
+            }
         }
 
         @Override
         public boolean onPreDraw() {
             View bgView = mBgViewRef.get();
-            if (bgView == null || !bgView.isAttachedToWindow()) return true;
+            if (bgView == null) {
+                selfRemove();
+                return true;
+            }
+            if (!bgView.isAttachedToWindow() || !bgView.isShown()) {
+                hideHunBlur(bgView);
+                return true;
+            }
             View row = mRowRef.get();
             if (row == null) {
                 ViewParent p = bgView.getParent();
                 if (p instanceof View) row = (View) p;
             }
-            if (row != null && isRowHun(row)) {
+            if (row != null && row.isShown() && isRowHun(row)) {
                 float y = row.getTranslationY();
                 float x = row.getTranslationX();
                 float alpha = row.getAlpha() * bgView.getAlpha();
+                if (alpha < 0.02f) {
+                    hideHunBlur(bgView);
+                    return true;
+                }
+                boolean wasHidden = mBlurHidden;
+                mBlurHidden = false;
                 float scaleX = row.getScaleX();
                 float scaleY = row.getScaleY();
 
@@ -4074,7 +4177,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                         || oL != mLastOutL || oT != mLastOutT || oR != mLastOutR || oB != mLastOutB
                         || cL != mLastClipL || cT != mLastClipT || cR != mLastClipR || cB != mLastClipB);
 
-                if (y != mLastY || x != mLastX || alpha != mLastAlpha || scaleX != mLastScaleX || scaleY != mLastScaleY
+                if (wasHidden || y != mLastY || x != mLastX || alpha != mLastAlpha || scaleX != mLastScaleX || scaleY != mLastScaleY
                         || h != mLastActualHeight || w != mLastActualWidth || ct != mLastClipTop || cb != mLastClipBottom
                         || outlineChanged) {
                     float rawVy = !Float.isNaN(mLastY) ? (y - mLastY) : 0f;
@@ -4120,6 +4223,8 @@ public class XposedInit implements IXposedHookLoadPackage {
                     bgView.setTag(TAG_KEY_HUN_VELOCITY_BOT, 0f);
                     bgView.invalidate();
                 }
+            } else {
+                hideHunBlur(bgView);
             }
             return true;
         }
@@ -4131,9 +4236,40 @@ public class XposedInit implements IXposedHookLoadPackage {
      * while notifications slide, collapse, or rearrange (e.g. after dismissing a notification),
      * preventing stale/baked wallpaper backgrounds from jumping at the end of animations.
      */
+    private static void detachNotifBgView(View v) {
+        if (v == null) return;
+        synchronized (sHunPreDrawListeners) {
+            ViewTreeObserver.OnPreDrawListener l = sHunPreDrawListeners.remove(v);
+            if (l != null) {
+                try {
+                    ViewTreeObserver vto = v.getViewTreeObserver();
+                    if (vto != null && vto.isAlive()) {
+                        vto.removeOnPreDrawListener(l);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        synchronized (sLsPreDrawListeners) {
+            ViewTreeObserver.OnPreDrawListener l = sLsPreDrawListeners.remove(v);
+            if (l != null) {
+                try {
+                    ViewTreeObserver vto = v.getViewTreeObserver();
+                    if (vto != null && vto.isAlive()) {
+                        vto.removeOnPreDrawListener(l);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        v.setTag(TAG_KEY_HUN_PREDRAW, null);
+        v.setTag(TAG_KEY_LS_PREDRAW, null);
+        cleanupBlur(v);
+        sAllNotificationBackgrounds.remove(v);
+    }
+
     private static class LockscreenPreDrawListener implements ViewTreeObserver.OnPreDrawListener {
         private final WeakReference<View> mBgViewRef;
         private final WeakReference<View> mRowRef;
+        private final WeakReference<ViewTreeObserver> mVtoRef;
         private final int[] mLoc = new int[2];
         private int mLastScreenX = Integer.MIN_VALUE;
         private int mLastScreenY = Integer.MIN_VALUE;
@@ -4147,12 +4283,20 @@ public class XposedInit implements IXposedHookLoadPackage {
         LockscreenPreDrawListener(View bgView, View row) {
             mBgViewRef = new WeakReference<>(bgView);
             mRowRef = new WeakReference<>(row);
+            mVtoRef = new WeakReference<>(bgView != null ? bgView.getViewTreeObserver() : null);
         }
 
         @Override
         public boolean onPreDraw() {
             View bgView = mBgViewRef.get();
-            if (bgView == null || !bgView.isAttachedToWindow() || !bgView.isShown()) return true;
+            if (bgView == null) {
+                ViewTreeObserver vto = mVtoRef.get();
+                if (vto != null && vto.isAlive()) {
+                    try { vto.removeOnPreDrawListener(this); } catch (Throwable ignored) {}
+                }
+                return true;
+            }
+            if (!bgView.isAttachedToWindow() || !bgView.isShown()) return true;
             if (sStatusBarState != 1 || !sScreenAwake || sBouncerFullyShown || sLsToShadeProgress >= 0.99f) return true;
 
             View row = mRowRef.get();
@@ -4803,6 +4947,154 @@ public class XposedInit implements IXposedHookLoadPackage {
         return null;
     }
 
+    private static volatile boolean sFrostedWidgetsHooked = false;
+    private static final java.util.Set<Object> sFrostedProviders =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Object, Boolean>()));
+    private static final java.util.Set<Drawable> sAllFrostedDrawables =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Drawable, Boolean>()));
+
+    /**
+     * Hooks Nothing OS FrostedBackdropConfig, FrostedBackdropProvider, and FrostedBackdropDrawable
+     * (in both Launcher and SystemUI) so Glass Customizer can adjust widget/icon/lockscreen
+     * blur radius, opacity, and Material You tint live without rebooting.
+     */
+    private static synchronized void hookFrostedWidgets(ClassLoader cl) {
+        if (sFrostedWidgetsHooked || cl == null) return;
+        sFrostedWidgetsHooked = true;
+        try {
+            Class<?> cfgCls = cl.loadClass("com.nothing.commBase.frosted.contract.FrostedBackdropConfig");
+            XposedBridge.hookAllMethods(cfgCls, "getBlurRadius", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (GlassStyleConfig.isCustomWidgetBlur()) {
+                        param.setResult((float) GlassStyleConfig.sWidgetBlurRadius);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+
+        try {
+            Class<?> provCls = cl.loadClass("com.nothing.cardhost.frosted.FrostedBackdropProvider");
+            XposedBridge.hookAllConstructors(provCls, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.thisObject != null) {
+                        sFrostedProviders.add(param.thisObject);
+                    }
+                }
+            });
+            // Discover existing singleton instance regardless of R8 field renaming (instance / F)
+            for (Field f : provCls.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && provCls.isAssignableFrom(f.getType())) {
+                    try {
+                        f.setAccessible(true);
+                        Object inst = f.get(null);
+                        if (inst != null) sFrostedProviders.add(inst);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            Class<?> drwCls = cl.loadClass("com.nothing.commBase.frosted.stdview.FrostedBackdropDrawable");
+            // Hook buildColorFilter(FrostedBackdropConfig, int tintColor) — controls actual blurred glass tint & density!
+            XposedBridge.hookAllMethods(drwCls, "buildColorFilter", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!GlassStyleConfig.isCustomWidgetTint()) return;
+                    if (param.args == null || param.args.length < 2 || !(param.args[1] instanceof Integer)) return;
+                    try {
+                        Context ctx = sAppContext;
+                        if (param.thisObject instanceof Drawable) {
+                            Object ctxObj = XposedHelpers.getObjectField(param.thisObject, "context");
+                            if (ctxObj instanceof Context) ctx = (Context) ctxObj;
+                        }
+                        boolean isDark = ctx != null
+                                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                                == Configuration.UI_MODE_NIGHT_YES;
+                        int origColor = (Integer) param.args[1];
+                        param.args[1] = GlassStyleConfig.adjustTintColor(ctx, origColor, isDark, GlassStyleConfig.sWidgetOpacity);
+                    } catch (Throwable ignored) {}
+                }
+            });
+
+            XC_MethodHook tintHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!(param.thisObject instanceof Drawable)) return;
+                    Drawable d = (Drawable) param.thisObject;
+                    sAllFrostedDrawables.add(d);
+                    if (!GlassStyleConfig.isCustomWidgetTint()) return;
+                    try {
+                        Object ctxObj = XposedHelpers.getObjectField(d, "context");
+                        Context ctx = (ctxObj instanceof Context) ? (Context) ctxObj : sAppContext;
+                        boolean isDark = ctx != null
+                                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                                == Configuration.UI_MODE_NIGHT_YES;
+                        Object tpObj = XposedHelpers.getObjectField(d, "tintPaint");
+                        if (tpObj instanceof Paint) {
+                            Paint tp = (Paint) tpObj;
+                            int adjusted = GlassStyleConfig.adjustTintColor(ctx, tp.getColor(), isDark, GlassStyleConfig.sWidgetOpacity);
+                            tp.setColor(adjusted);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            };
+            XposedBridge.hookAllConstructors(drwCls, tintHook);
+            XposedBridge.hookAllMethods(drwCls, "onThemeChanged", tintHook);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void triggerProviderRebuild(Object prov) {
+        if (prov == null) return;
+        // 1. Try unobfuscated notifyBackdropSourceChanged (SystemUI)
+        try {
+            XposedHelpers.callMethod(prov, "notifyBackdropSourceChanged");
+            return;
+        } catch (Throwable ignored) {}
+        // 2. R8-proof fallback (Launcher): invoke wallpaperChangeReceiver.onReceive(ctx, ACTION_WALLPAPER_CHANGED)
+        try {
+            BroadcastReceiver rx = null;
+            Context ctx = sAppContext;
+            for (Field f : prov.getClass().getDeclaredFields()) {
+                f.setAccessible(true);
+                if (BroadcastReceiver.class.isAssignableFrom(f.getType())) {
+                    Object val = f.get(prov);
+                    if (val instanceof BroadcastReceiver) rx = (BroadcastReceiver) val;
+                } else if (Context.class.isAssignableFrom(f.getType())) {
+                    Object val = f.get(prov);
+                    if (val instanceof Context) ctx = (Context) val;
+                }
+            }
+            if (rx != null && ctx != null) {
+                rx.onReceive(ctx, new Intent(Intent.ACTION_WALLPAPER_CHANGED));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void refreshWidgetFrostedBackdrops(boolean rebuildBitmap) {
+        if (rebuildBitmap) {
+            if (backdropProvider != null) {
+                sFrostedProviders.add(backdropProvider);
+            }
+            // Also re-scan static singleton in case provider was created after hook
+            synchronized (sFrostedProviders) {
+                for (Object prov : sFrostedProviders) {
+                    triggerProviderRebuild(prov);
+                }
+            }
+        }
+        synchronized (sAllFrostedDrawables) {
+            for (Drawable d : sAllFrostedDrawables) {
+                if (d == null) continue;
+                try {
+                    XposedHelpers.callMethod(d, "onThemeChanged");
+                    d.invalidateSelf();
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     // =========================================================================
     // NOTHING LAUNCHER (RECENTS / OVERVIEW) FROSTED GLASS BLUR
     // =========================================================================
@@ -4818,6 +5110,7 @@ public class XposedInit implements IXposedHookLoadPackage {
 
         // 1. Initialize BackgroundBlurDrawable & LucentColorUtils reflection in com.nothing.launcher
         ensureBlurReflection(cl);
+        hookFrostedWidgets(cl);
         try {
             Class<?> lucentCls = cl.loadClass("com.nothing.commBase.lucent.LucentColorUtils");
             sLucentColorUtilsInstance = XposedHelpers.getStaticObjectField(lucentCls, "INSTANCE");
@@ -5499,6 +5792,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
             }
         });
+        GlassStyleConfig.disableForceDark(v);
         if (v.isAttachedToWindow()) {
             Drawable bg = v.getBackground();
             if (bg instanceof RecentsFrostedDrawable) {
@@ -5507,11 +5801,11 @@ public class XposedInit implements IXposedHookLoadPackage {
         }
     }
 
-    private static final float SNAPSHOT_BLUR_DOWNSCALE = 0.25f;
-    private static final float SNAPSHOT_BLUR_UPSCALE = 4.0f;
-    private static final int[] sRecentsBorderColorsDark = new int[]{0x64FFFFFF, 0x20FFFFFF, 0x36FFFFFF};
-    private static final int[] sRecentsBorderColorsLight = new int[]{0x90FFFFFF, 0x38FFFFFF, 0x52FFFFFF};
-    private static final float[] sRecentsBorderStops = new float[]{0.0f, 0.48f, 1.0f};
+    private static final float SNAPSHOT_BLUR_DOWNSCALE = GlassStyleConfig.SNAPSHOT_BLUR_DOWNSCALE;
+    private static final float SNAPSHOT_BLUR_UPSCALE = GlassStyleConfig.SNAPSHOT_BLUR_UPSCALE;
+    private static final int[] sRecentsBorderColorsDark = GlassStyleConfig.RECENTS_BORDER_COLORS_DARK;
+    private static final int[] sRecentsBorderColorsLight = GlassStyleConfig.RECENTS_BORDER_COLORS_LIGHT;
+    private static final float[] sRecentsBorderStops = GlassStyleConfig.BORDER_GRADIENT_STOPS;
 
     private static void syncTaskMenuRevealAnimator(final View menuView, final boolean closing) {
         if (menuView == null) return;
@@ -5601,7 +5895,7 @@ public class XposedInit implements IXposedHookLoadPackage {
         boolean needConfig = (cache.w != nodeW || cache.h != nodeH || Math.abs(cache.blurPx - scaledBlurPx) > 0.25f);
         if (needConfig) {
             cache.node.setPosition(0, 0, nodeW, nodeH);
-            cache.node.setRenderEffect(RenderEffect.createBlurEffect(scaledBlurPx, scaledBlurPx, Shader.TileMode.CLAMP));
+            cache.node.setRenderEffect(GlassStyleConfig.createRecentsBlurEffect(scaledBlurPx));
             cache.node.setAlpha(1.0f);
             cache.w = nodeW;
             cache.h = nodeH;
@@ -5979,7 +6273,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                         clearScrimInView(snapshotView);
                     }
                     hideWindowBlur();
-                    float blurPx = 22.0f * density;
+                    float blurPx = GlassStyleConfig.sRecentsBlurDp * density;
                     RenderNode sharedNode = getOrRecordSnapshotBlurNode(snapshotView, blurPx, isDark);
                     if (sharedNode != null) {
                         mRectF.set(b.left, b.top, b.right, b.bottom);
@@ -6003,7 +6297,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                             canvas.restoreToCount(saveCount);
 
                             // 2. Authentic Nothing OS Lucent frosted tint
-                            int frostedColor = getFrostedBackdropColor(ctx, isDark);
+                            int frostedColor = GlassStyleConfig.adjustTintColor(ctx, getFrostedBackdropColor(ctx, isDark), isDark, GlassStyleConfig.sRecentsOpacity);
                             int tintA = Math.round(Color.alpha(frostedColor) * combinedAlpha);
                             if (tintA > 0) {
                                 mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
@@ -6076,7 +6370,9 @@ public class XposedInit implements IXposedHookLoadPackage {
                 canvas.clipPath(mPath);
 
                 // Frosted translucent Lucent plate derived from notification tone (matches both Light & Dark themes)
-                int baseGlass = (getFrostedBackdropColor(ctx, isDark) & 0x00FFFFFF) | (isDark ? 0xCC000000 : 0xD2000000);
+                int baseGlass = GlassStyleConfig.adjustTintColor(ctx,
+                        (getFrostedBackdropColor(ctx, isDark) & 0x00FFFFFF) | (isDark ? 0xCC000000 : 0xD2000000),
+                        isDark, GlassStyleConfig.sRecentsOpacity);
                 int tintA = Math.round(Color.alpha(baseGlass) * combinedAlpha);
                 if (tintA > 0) {
                     mTintPaint.setColor((baseGlass & 0x00FFFFFF) | (tintA << 24));
@@ -6168,7 +6464,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                 }
             }
             if (mBlurDrawable != null) {
-                int blurR = Math.round(26.0f * density);
+                int blurR = Math.round(GlassStyleConfig.sRecentsBlurDp * density);
                 if (blurR != mLastWinBlurR && sSetBlurRadiusMethod != null) {
                     try {
                         sSetBlurRadiusMethod.invoke(mBlurDrawable, blurR);
@@ -6188,9 +6484,11 @@ public class XposedInit implements IXposedHookLoadPackage {
             }
 
             // 2. Authentic Nothing OS Lucent frosted tint (compensated for raw wallpaper punch-through on ClearAllButton)
-            int frostedColor = getFrostedBackdropColor(ctx, isDark);
+            int baseClear = getFrostedBackdropColor(ctx, isDark);
             int targetAlpha = isDark ? 0x7A : 0x64;
-            int tintA = Math.round(Math.max(Color.alpha(frostedColor), targetAlpha) * drawAlphaF);
+            int compensated = (baseClear & 0x00FFFFFF) | (Math.max(Color.alpha(baseClear), targetAlpha) << 24);
+            int frostedColor = GlassStyleConfig.adjustTintColor(ctx, compensated, isDark, GlassStyleConfig.sRecentsOpacity);
+            int tintA = Math.round(Color.alpha(frostedColor) * drawAlphaF);
             if (tintA > 0) {
                 mTintPaint.setColor((frostedColor & 0x00FFFFFF) | (tintA << 24));
                 canvas.drawPath(mPath, mTintPaint);
