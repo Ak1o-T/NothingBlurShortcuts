@@ -88,7 +88,7 @@ public class SettingsActivity extends Activity {
     private AlertDialog mLangDialog;
     private AlertDialog mPerAppDialog;
     private Dialog mCategoryDialog;
-    private AlertDialog mUpdateDialog;
+    private Dialog mUpdateDialog;
     private TextView mUpdateSubTv;
     private boolean mUpdateBusy = false;
     private LinearLayout mPreviewIconsRow;
@@ -207,6 +207,10 @@ public class SettingsActivity extends Activity {
         if (mCategoryDialog != null && mCategoryDialog.isShowing()) {
             try { mCategoryDialog.dismiss(); } catch (Throwable ignored) {}
             mCategoryDialog = null;
+        }
+        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
+            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
+            mUpdateDialog = null;
         }
         mLang = AppStrings.resolveLang(mPrefs.getString(BlurPrefs.KEY_APP_LANGUAGE, BlurPrefs.LANG_SYSTEM));
         mPal = computePalette();
@@ -1623,15 +1627,15 @@ public class SettingsActivity extends Activity {
         updRow.addView(updTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView updArrow = new TextView(this);
-        updArrow.setText("↻");
-        updArrow.setTextColor(mPal.accent);
-        updArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        updArrow.setText("›");
+        updArrow.setTextColor(mPal.textSecondary);
+        updArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         updRow.addView(updArrow);
 
         updRow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startUpdateCheck();
+                openUpdateSheet();
             }
         });
         aboutCard.addView(updRow, new LinearLayout.LayoutParams(
@@ -1640,202 +1644,510 @@ public class SettingsActivity extends Activity {
         root.addView(aboutCard);
     }
 
-    private void startUpdateCheck() {
-        if (mUpdateBusy) return;
-        mUpdateBusy = true;
-        if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_checking"));
+    private void openUpdateSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
+            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
+            mUpdateDialog = null;
+        }
 
-        final String curVer = getVersionName();
-        UpdateChecker.checkLatest(curVer, new UpdateChecker.CheckCallback() {
+        final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        mUpdateDialog = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
-            public void onUpToDate(final String latestTag) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mUpdateBusy = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        String msg = s("upd_up_to_date") + " (v" + curVer + ")";
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
-                        Toast.makeText(SettingsActivity.this, msg, Toast.LENGTH_SHORT).show();
-                    }
-                });
-            }
-
-            @Override
-            public void onUpdateAvailable(final UpdateChecker.ReleaseInfo info) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mUpdateBusy = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_avail_title") + info.tagName);
-                        showUpdateAvailableDialog(info);
-                    }
-                });
-            }
-
-            @Override
-            public void onError(final String message) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mUpdateBusy = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        String msg = s("upd_err_net") + message;
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
-                        Toast.makeText(SettingsActivity.this, msg, Toast.LENGTH_LONG).show();
-                    }
-                });
+            public void onDismiss(DialogInterface d) {
+                if (mUpdateDialog == dialog) mUpdateDialog = null;
             }
         });
-    }
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-    private void showUpdateAvailableDialog(final UpdateChecker.ReleaseInfo info) {
-        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
-            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
-        }
-        int dialogTheme = mPal.isDark
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        final FrameLayout rootContainer = new FrameLayout(this);
 
-        String localizedNotes = UpdateChecker.extractLocalizedNotes(info.notes, mLang);
-        String body = (localizedNotes != null && !localizedNotes.isEmpty()) ? localizedNotes : s("upd_no_notes");
-        mUpdateDialog = new AlertDialog.Builder(this, dialogTheme)
-                .setTitle(s("upd_avail_title") + info.tagName)
-                .setMessage(body)
-                .setPositiveButton(s("upd_btn_install"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (info.apkUrl == null || info.apkUrl.isEmpty()) {
-                            Toast.makeText(SettingsActivity.this, s("upd_no_apk"), Toast.LENGTH_LONG).show();
-                            return;
+        final View scrim = new View(this);
+        scrim.setBackgroundColor(0x99000000);
+        scrim.setAlpha(0f);
+        rootContainer.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(18), dp(12), dp(18), dp(18));
+        sheet.setClickable(true);
+        sheet.setFocusable(true);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setShape(GradientDrawable.RECTANGLE);
+        float rTop = dp(28);
+        sheetBg.setCornerRadii(new float[]{rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f});
+        sheetBg.setColor(mPal.bg);
+        sheet.setBackground(sheetBg);
+        rootContainer.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        rootContainer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int bottom = (Build.VERSION.SDK_INT >= 30)
+                        ? insets.getInsets(WindowInsets.Type.systemBars()).bottom
+                        : insets.getSystemWindowInsetBottom();
+                sheet.setPadding(dp(18), dp(12), dp(18), dp(18) + bottom);
+                return insets;
+            }
+        });
+
+        final boolean[] isDismissing = new boolean[]{false};
+        final boolean[] isDownloading = new boolean[]{false};
+        final Runnable dismissAnimated = new Runnable() {
+            @Override
+            public void run() {
+                if (isDismissing[0] || isDownloading[0]) return;
+                isDismissing[0] = true;
+                float h = (sheet.getHeight() > 0) ? sheet.getHeight() : dp(420);
+                PathInterpolator outInterp = new PathInterpolator(0.4f, 0f, 1f, 1f);
+                scrim.animate().alpha(0f).setDuration(200L).setInterpolator(outInterp).start();
+                sheet.animate().translationY(h).withLayer().setDuration(200L).setInterpolator(outInterp)
+                        .withEndAction(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isFinishing() && !isDestroyed() && dialog.isShowing()) {
+                                    try { dialog.dismiss(); } catch (Throwable ignored) {}
+                                }
+                            }
+                        }).start();
+            }
+        };
+
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { dismissAnimated.run(); }
+        });
+        dialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                    dismissAnimated.run();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        // Drag zone (pill handle + title + current version badge)
+        LinearLayout dragZone = new LinearLayout(this);
+        dragZone.setOrientation(LinearLayout.VERTICAL);
+
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setShape(GradientDrawable.RECTANGLE);
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(mPal.cardBorder);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(40), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(14);
+        dragZone.addView(handle, handleLp);
+
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(dp(4), dp(2), dp(4), dp(14));
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(s("upd_row_t"));
+        titleTv.setTextColor(mPal.textPrimary);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        headerRow.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final String curVer = getVersionName();
+        TextView verBadge = new TextView(this);
+        verBadge.setText("v" + curVer);
+        verBadge.setTextColor(mPal.textSecondary);
+        verBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        verBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        verBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        verBadge.setBackground(makeRoundedBg(mPal.btnBg, mPal.cardBorder, dp(99)));
+        headerRow.addView(verBadge);
+
+        dragZone.addView(headerRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(dragZone, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Interactive drag-to-dismiss on dragZone
+        final float[] dragState = new float[2];
+        final android.view.VelocityTracker[] vtHolder = new android.view.VelocityTracker[1];
+        dragZone.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (isDownloading[0]) return false;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        dragState[0] = ev.getRawY();
+                        dragState[1] = sheet.getTranslationY();
+                        if (vtHolder[0] != null) vtHolder[0].recycle();
+                        vtHolder[0] = android.view.VelocityTracker.obtain();
+                        vtHolder[0].addMovement(ev);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (vtHolder[0] != null) vtHolder[0].addMovement(ev);
+                        float nextY = Math.max(0f, dragState[1] + (ev.getRawY() - dragState[0]));
+                        sheet.setTranslationY(nextY);
+                        float h = Math.max(1f, sheet.getHeight());
+                        scrim.setAlpha(Math.max(0f, Math.min(1f, 1f - nextY / h)));
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        float vy = 0f;
+                        if (vtHolder[0] != null) {
+                            vtHolder[0].addMovement(ev);
+                            vtHolder[0].computeCurrentVelocity(1000);
+                            vy = vtHolder[0].getYVelocity();
+                            vtHolder[0].recycle();
+                            vtHolder[0] = null;
                         }
-                        startUpdateDownload(info);
-                    }
-                })
-                .setNegativeButton(s("upd_btn_later"), null)
-                .show();
-    }
+                        float sh = Math.max(dp(300), sheet.getHeight());
+                        if (sheet.getTranslationY() > sh * 0.25f || vy > 1100f) {
+                            dismissAnimated.run();
+                        } else {
+                            scrim.animate().alpha(1f).setDuration(200L).start();
+                            sheet.animate().translationY(0f).withLayer().setDuration(220L)
+                                    .setInterpolator(new PathInterpolator(0f, 0f, 0.2f, 1f)).start();
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
 
-    private void startUpdateDownload(final UpdateChecker.ReleaseInfo info) {
-        if (mUpdateBusy) return;
-        mUpdateBusy = true;
+        // Status card inside the sheet
+        LinearLayout statusCard = createCard();
+        LinearLayout statusInner = new LinearLayout(this);
+        statusInner.setOrientation(LinearLayout.VERTICAL);
+        statusInner.setPadding(dp(18), dp(16), dp(18), dp(16));
 
-        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
-            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
-        }
-        int dialogTheme = mPal.isDark
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        final TextView statusTitleTv = new TextView(this);
+        statusTitleTv.setText("NothingLayer  v" + curVer);
+        statusTitleTv.setTextColor(mPal.textPrimary);
+        statusTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        statusTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        statusInner.addView(statusTitleTv);
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(22), dp(18), dp(22), dp(18));
-
-        final TextView statusTv = new TextView(this);
-        statusTv.setText(s("upd_downloading") + " 0%");
-        statusTv.setTextColor(mPal.textPrimary);
-        statusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        box.addView(statusTv);
+        final TextView statusSubTv = new TextView(this);
+        statusSubTv.setText(s("upd_row_s"));
+        statusSubTv.setTextColor(mPal.textSecondary);
+        statusSubTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        LinearLayout.LayoutParams sSubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sSubLp.topMargin = dp(4);
+        statusInner.addView(statusSubTv, sSubLp);
 
         final android.widget.ProgressBar pb = new android.widget.ProgressBar(
                 this, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
         pb.setProgress(0);
+        pb.setVisibility(View.GONE);
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pbLp.topMargin = dp(12);
-        box.addView(pb, pbLp);
+        statusInner.addView(pb, pbLp);
 
-        mUpdateDialog = new AlertDialog.Builder(this, dialogTheme)
-                .setTitle(info.tagName)
-                .setView(box)
-                .setCancelable(false)
-                .show();
+        statusCard.addView(statusInner);
+        sheet.addView(statusCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        UpdateChecker.downloadAndInstall(getApplicationContext(), info, new UpdateChecker.DownloadCallback() {
+        // Changelog card (revealed smoothly when an update is found)
+        final LinearLayout notesCard = createCard();
+        notesCard.setVisibility(View.GONE);
+        ScrollView notesScroll = new ScrollView(this);
+        notesScroll.setVerticalScrollBarEnabled(true);
+        final TextView notesTv = new TextView(this);
+        notesTv.setTextColor(mPal.textPrimary);
+        notesTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        notesTv.setLineSpacing(dp(3), 1f);
+        notesTv.setPadding(dp(18), dp(14), dp(18), dp(14));
+        notesScroll.addView(notesTv, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        notesCard.addView(notesScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams notesCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        notesCardLp.topMargin = dp(12);
+        sheet.addView(notesCard, notesCardLp);
+
+        // Action buttons
+        final UpdateChecker.ReleaseInfo[] foundRelease = new UpdateChecker.ReleaseInfo[1];
+
+        final TextView installBtn = new TextView(this);
+        installBtn.setText(s("upd_btn_install"));
+        installBtn.setGravity(Gravity.CENTER);
+        installBtn.setTextColor(mPal.navTextActive);
+        installBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        installBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        installBtn.setPadding(dp(16), dp(14), dp(16), dp(14));
+        installBtn.setClickable(true);
+        installBtn.setFocusable(true);
+        installBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(mPal.ripple),
+                makeRoundedBg(mPal.accent, 0, dp(16)), null));
+        installBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams instLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        instLp.topMargin = dp(14);
+        sheet.addView(installBtn, instLp);
+
+        final TextView checkBtn = new TextView(this);
+        checkBtn.setText(s("upd_row_t"));
+        checkBtn.setGravity(Gravity.CENTER);
+        checkBtn.setTextColor(mPal.textPrimary);
+        checkBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        checkBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        checkBtn.setPadding(dp(16), dp(14), dp(16), dp(14));
+        checkBtn.setClickable(true);
+        checkBtn.setFocusable(true);
+        checkBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(mPal.ripple),
+                makeRoundedBg(mPal.btnBg, mPal.cardBorder, dp(16)), null));
+        LinearLayout.LayoutParams chkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chkLp.topMargin = dp(10);
+        sheet.addView(checkBtn, chkLp);
+
+        checkBtn.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onProgress(final int percent, final long downloaded, final long total) {
-                runOnUiThread(new Runnable() {
+            public void onClick(View v) {
+                if (mUpdateBusy) return;
+                mUpdateBusy = true;
+                checkBtn.setEnabled(false);
+                checkBtn.setAlpha(0.55f);
+                installBtn.setVisibility(View.GONE);
+                notesCard.setVisibility(View.GONE);
+                pb.setVisibility(View.VISIBLE);
+                pb.setIndeterminate(true);
+                statusSubTv.setText(s("upd_checking"));
+                if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_checking"));
+
+                UpdateChecker.checkLatest(curVer, new UpdateChecker.CheckCallback() {
                     @Override
-                    public void run() {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (percent >= 0) {
-                            pb.setIndeterminate(false);
-                            pb.setProgress(percent);
-                            String txt = s("upd_downloading") + " " + percent + "%";
-                            statusTv.setText(txt);
-                            if (mUpdateSubTv != null) mUpdateSubTv.setText(txt);
-                        } else {
-                            pb.setIndeterminate(true);
-                            String txt = s("upd_downloading") + " " + (downloaded / 1024L) + " KB";
-                            statusTv.setText(txt);
-                            if (mUpdateSubTv != null) mUpdateSubTv.setText(txt);
-                        }
+                    public void onUpToDate(final String latestTag) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mUpdateBusy = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                checkBtn.setEnabled(true);
+                                checkBtn.setAlpha(1f);
+                                pb.setVisibility(View.GONE);
+                                String msg = s("upd_up_to_date") + " (v" + curVer + ")";
+                                statusTitleTv.setText("NothingLayer  v" + curVer);
+                                statusSubTv.setText(msg);
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onUpdateAvailable(final UpdateChecker.ReleaseInfo info) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mUpdateBusy = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                foundRelease[0] = info;
+                                checkBtn.setEnabled(true);
+                                checkBtn.setAlpha(1f);
+                                pb.setVisibility(View.GONE);
+                                String avail = s("upd_avail_title") + info.tagName;
+                                statusTitleTv.setText(avail);
+                                statusSubTv.setText("v" + curVer + "  →  " + info.tagName);
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(avail);
+
+                                String localizedNotes = UpdateChecker.extractLocalizedNotes(info.notes, mLang);
+                                notesTv.setText((localizedNotes != null && !localizedNotes.isEmpty())
+                                        ? localizedNotes : s("upd_no_notes"));
+                                int maxNotesH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.34f);
+                                notesCard.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                                notesCard.setAlpha(0f);
+                                notesCard.setTranslationY(dp(10));
+                                notesCard.setVisibility(View.VISIBLE);
+                                notesCard.animate().alpha(1f).translationY(0f).setDuration(220L)
+                                        .setInterpolator(new PathInterpolator(0f, 0f, 0.2f, 1f)).start();
+                                notesCard.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (notesCard.getHeight() > maxNotesH) {
+                                            notesCard.getLayoutParams().height = maxNotesH;
+                                            notesCard.requestLayout();
+                                        }
+                                    }
+                                });
+
+                                installBtn.setAlpha(0f);
+                                installBtn.setTranslationY(dp(10));
+                                installBtn.setVisibility(View.VISIBLE);
+                                installBtn.animate().alpha(1f).translationY(0f).setDuration(240L)
+                                        .setInterpolator(new PathInterpolator(0f, 0f, 0.2f, 1f)).start();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(final String message) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mUpdateBusy = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                checkBtn.setEnabled(true);
+                                checkBtn.setAlpha(1f);
+                                pb.setVisibility(View.GONE);
+                                String msg = s("upd_err_net") + message;
+                                statusSubTv.setText(msg);
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
+                            }
+                        });
                     }
                 });
             }
+        });
 
+        installBtn.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onInstalling() {
-                runOnUiThread(new Runnable() {
+            public void onClick(View v) {
+                final UpdateChecker.ReleaseInfo info = foundRelease[0];
+                if (mUpdateBusy || info == null) return;
+                if (info.apkUrl == null || info.apkUrl.isEmpty()) {
+                    Toast.makeText(SettingsActivity.this, s("upd_no_apk"), Toast.LENGTH_LONG).show();
+                    return;
+                }
+                mUpdateBusy = true;
+                isDownloading[0] = true;
+                installBtn.setEnabled(false);
+                installBtn.setAlpha(0.55f);
+                checkBtn.setEnabled(false);
+                checkBtn.setAlpha(0.55f);
+                pb.setVisibility(View.VISIBLE);
+                pb.setIndeterminate(false);
+                pb.setProgress(0);
+                statusSubTv.setText(s("upd_downloading") + " 0%");
+
+                UpdateChecker.downloadAndInstall(getApplicationContext(), info, new UpdateChecker.DownloadCallback() {
                     @Override
-                    public void run() {
-                        if (isFinishing() || isDestroyed()) return;
-                        pb.setIndeterminate(true);
-                        statusTv.setText(s("upd_installing"));
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_installing"));
+                    public void onProgress(final int percent, final long downloaded, final long total) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (percent >= 0) {
+                                    pb.setIndeterminate(false);
+                                    pb.setProgress(percent);
+                                    String txt = s("upd_downloading") + " " + percent + "%";
+                                    statusSubTv.setText(txt);
+                                    if (mUpdateSubTv != null) mUpdateSubTv.setText(txt);
+                                } else {
+                                    pb.setIndeterminate(true);
+                                    String txt = s("upd_downloading") + " " + (downloaded / 1024L) + " KB";
+                                    statusSubTv.setText(txt);
+                                    if (mUpdateSubTv != null) mUpdateSubTv.setText(txt);
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onInstalling() {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing() || isDestroyed()) return;
+                                pb.setIndeterminate(true);
+                                statusSubTv.setText(s("upd_installing"));
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_installing"));
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onFallbackInstaller() {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mUpdateBusy = false;
+                                isDownloading[0] = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                pb.setVisibility(View.GONE);
+                                installBtn.setEnabled(true);
+                                installBtn.setAlpha(1f);
+                                checkBtn.setEnabled(true);
+                                checkBtn.setAlpha(1f);
+                                statusSubTv.setText(s("upd_fallback_installer"));
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_fallback_installer"));
+                                Toast.makeText(SettingsActivity.this, s("upd_fallback_installer"), Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onInstalled() {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mUpdateBusy = false;
+                                isDownloading[0] = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                pb.setVisibility(View.GONE);
+                                statusSubTv.setText(s("upd_installed"));
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_installed"));
+                                Toast.makeText(SettingsActivity.this, s("upd_installed"), Toast.LENGTH_LONG).show();
+                                dismissAnimated.run();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(final String message) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                mUpdateBusy = false;
+                                isDownloading[0] = false;
+                                if (isFinishing() || isDestroyed()) return;
+                                pb.setVisibility(View.GONE);
+                                installBtn.setEnabled(true);
+                                installBtn.setAlpha(1f);
+                                checkBtn.setEnabled(true);
+                                checkBtn.setAlpha(1f);
+                                String msg = s("upd_err_install") + message;
+                                statusSubTv.setText(msg);
+                                if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
+                                Toast.makeText(SettingsActivity.this, msg, Toast.LENGTH_LONG).show();
+                            }
+                        });
                     }
                 });
             }
+        });
 
-            @Override
-            public void onFallbackInstaller() {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mUpdateBusy = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
-                            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
-                        }
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_fallback_installer"));
-                        Toast.makeText(SettingsActivity.this, s("upd_fallback_installer"), Toast.LENGTH_SHORT).show();
-                    }
-                });
-            }
+        sheet.setVisibility(View.INVISIBLE);
+        dialog.setContentView(rootContainer);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setDimAmount(0f);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+        }
+        dialog.show();
 
+        sheet.post(new Runnable() {
             @Override
-            public void onInstalled() {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mUpdateBusy = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
-                            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
-                        }
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(s("upd_installed"));
-                        Toast.makeText(SettingsActivity.this, s("upd_installed"), Toast.LENGTH_LONG).show();
-                    }
-                });
-            }
-
-            @Override
-            public void onError(final String message) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        mUpdateBusy = false;
-                        if (isFinishing() || isDestroyed()) return;
-                        if (mUpdateDialog != null && mUpdateDialog.isShowing()) {
-                            try { mUpdateDialog.dismiss(); } catch (Throwable ignored) {}
-                        }
-                        String msg = s("upd_err_install") + message;
-                        if (mUpdateSubTv != null) mUpdateSubTv.setText(msg);
-                        Toast.makeText(SettingsActivity.this, msg, Toast.LENGTH_LONG).show();
-                    }
-                });
+            public void run() {
+                float h = (sheet.getHeight() > 0) ? sheet.getHeight() : dp(360);
+                sheet.setTranslationY(h);
+                sheet.setVisibility(View.VISIBLE);
+                PathInterpolator inInterp = new PathInterpolator(0f, 0f, 0.2f, 1f);
+                scrim.animate().alpha(1f).setDuration(250L).setInterpolator(inInterp).start();
+                sheet.animate().translationY(0f).withLayer().setDuration(250L).setInterpolator(inInterp).start();
             }
         });
     }
