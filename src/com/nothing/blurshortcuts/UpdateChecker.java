@@ -106,6 +106,106 @@ public final class UpdateChecker {
         }
     }
 
+    /**
+     * Extracts the section matching the active app language from bilingual/multilingual
+     * GitHub release notes (e.g. `## English` / `## Русский`) and cleans raw Markdown
+     * syntax into readable plain text for the Android dialog.
+     */
+    public static String extractLocalizedNotes(String rawNotes, String lang) {
+        if (rawNotes == null) return "";
+        String normalized = rawNotes.replace("\r\n", "\n").trim();
+        if (normalized.isEmpty()) return "";
+
+        String[] wantedHeaders;
+        if ("ru".equals(lang)) {
+            wantedHeaders = new String[]{"русский", "russian", "ru"};
+        } else if ("uk".equals(lang)) {
+            wantedHeaders = new String[]{"українська", "ukrainian", "uk", "русский", "english"};
+        } else if ("zh".equals(lang)) {
+            wantedHeaders = new String[]{"中文", "chinese", "zh", "english"};
+        } else if ("de".equals(lang)) {
+            wantedHeaders = new String[]{"deutsch", "german", "de", "english"};
+        } else if ("es".equals(lang)) {
+            wantedHeaders = new String[]{"español", "spanish", "es", "english"};
+        } else if ("fr".equals(lang)) {
+            wantedHeaders = new String[]{"français", "french", "fr", "english"};
+        } else if ("pt".equals(lang)) {
+            wantedHeaders = new String[]{"português", "portuguese", "pt", "english"};
+        } else if ("ja".equals(lang)) {
+            wantedHeaders = new String[]{"日本語", "japanese", "ja", "english"};
+        } else if ("ko".equals(lang)) {
+            wantedHeaders = new String[]{"한국어", "korean", "ko", "english"};
+        } else {
+            wantedHeaders = new String[]{"english", "en"};
+        }
+
+        // Split by top-level `## ` language headings
+        String[] lines = normalized.split("\n");
+        java.util.LinkedHashMap<String, StringBuilder> sections = new java.util.LinkedHashMap<>();
+        String currentKey = null;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("## ") && !trimmed.startsWith("### ")) {
+                currentKey = trimmed.substring(3).trim().toLowerCase(java.util.Locale.ROOT);
+                if (!sections.containsKey(currentKey)) {
+                    sections.put(currentKey, new StringBuilder());
+                }
+                continue;
+            }
+            if (currentKey != null) {
+                sections.get(currentKey).append(line).append('\n');
+            }
+        }
+
+        String chosen = null;
+        if (!sections.isEmpty()) {
+            for (String wanted : wantedHeaders) {
+                for (java.util.Map.Entry<String, StringBuilder> e : sections.entrySet()) {
+                    if (e.getKey().equals(wanted) || e.getKey().contains(wanted)) {
+                        String candidate = e.getValue().toString().trim();
+                        if (!candidate.isEmpty()) {
+                            chosen = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (chosen != null) break;
+            }
+        }
+        if (chosen == null) chosen = normalized;
+        return cleanMarkdownForDialog(chosen);
+    }
+
+    private static String cleanMarkdownForDialog(String text) {
+        StringBuilder out = new StringBuilder();
+        String[] lines = text.split("\n");
+        boolean lastBlank = true;
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.equals("---") || line.equals("***") || line.equals("___")) continue;
+            if (line.isEmpty()) {
+                if (!lastBlank) {
+                    out.append('\n');
+                    lastBlank = true;
+                }
+                continue;
+            }
+            if (line.startsWith("#### ")) line = line.substring(5).trim();
+            else if (line.startsWith("### ")) line = line.substring(4).trim();
+            else if (line.startsWith("## ")) line = line.substring(3).trim();
+            else if (line.startsWith("# ")) line = line.substring(2).trim();
+            else if (line.startsWith("> ")) line = line.substring(2).trim();
+
+            if (line.startsWith("- ") || line.startsWith("* ")) {
+                line = "• " + line.substring(2).trim();
+            }
+            line = line.replace("**", "").replace("__", "").replace("`", "");
+            out.append(line).append('\n');
+            lastBlank = false;
+        }
+        return out.toString().trim();
+    }
+
     public static void checkLatest(final String currentVersion, final CheckCallback cb) {
         new Thread(new Runnable() {
             @Override

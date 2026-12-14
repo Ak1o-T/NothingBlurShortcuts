@@ -1698,7 +1698,8 @@ public class SettingsActivity extends Activity {
                 ? android.R.style.Theme_DeviceDefault_Dialog_Alert
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
 
-        String body = (info.notes != null && !info.notes.isEmpty()) ? info.notes : s("upd_no_notes");
+        String localizedNotes = UpdateChecker.extractLocalizedNotes(info.notes, mLang);
+        String body = (localizedNotes != null && !localizedNotes.isEmpty()) ? localizedNotes : s("upd_no_notes");
         mUpdateDialog = new AlertDialog.Builder(this, dialogTheme)
                 .setTitle(s("upd_avail_title") + info.tagName)
                 .setMessage(body)
