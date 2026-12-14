@@ -86,6 +86,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile float sLsToShadeProgress = 0.0f;
     private static volatile float sFractionToShade = 0.0f;
     private static volatile boolean sScreenAwake = true;
+    private static volatile boolean sGoingToSleep = false;
     private static volatile boolean sBouncerShowing = false;
     private static volatile boolean sBouncerFullyShown = false;
     private static volatile boolean sInitialized = false;
@@ -1251,14 +1252,11 @@ public class XposedInit implements IXposedHookLoadPackage {
                         handleWakingUp();
                     }
                 };
-                try { XposedBridge.hookAllMethods(kvmCls, "onStartedGoingToSleep", sleepKvmHook); } catch (Throwable ignored) {}
-                try { XposedBridge.hookAllMethods(kvmCls, "handleNotifyStartedGoingToSleep", sleepKvmHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kvmCls, "onFinishedGoingToSleep", sleepKvmHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kvmCls, "onStartedWakingUp", wakeKvmHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kvmCls, "handleNotifyWakingUp", wakeKvmHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kvmCls, "onScreenTurningOn", wakeKvmHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kvmCls, "onScreenTurnedOn", wakeKvmHook); } catch (Throwable ignored) {}
-                try { XposedBridge.hookAllMethods(kvmCls, "onScreenTurningOff", sleepKvmHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kvmCls, "onScreenTurnedOff", sleepKvmHook); } catch (Throwable ignored) {}
                 XC_MethodHook bouncerDoneHook = new XC_MethodHook() {
                     @Override
@@ -1288,12 +1286,10 @@ public class XposedInit implements IXposedHookLoadPackage {
                         handleWakingUp();
                     }
                 };
-                try { XposedBridge.hookAllMethods(kumCls, "dispatchStartedGoingToSleep", sleepKumHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kumCls, "dispatchFinishedGoingToSleep", sleepKumHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kumCls, "dispatchStartedWakingUp", wakeKumHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kumCls, "dispatchScreenTurningOn", wakeKumHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kumCls, "dispatchScreenTurnedOn", wakeKumHook); } catch (Throwable ignored) {}
-                try { XposedBridge.hookAllMethods(kumCls, "dispatchScreenTurningOff", sleepKumHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(kumCls, "dispatchScreenTurnedOff", sleepKumHook); } catch (Throwable ignored) {}
             } catch (Throwable ignored) {}
 
@@ -1311,7 +1307,6 @@ public class XposedInit implements IXposedHookLoadPackage {
                         handleWakingUp();
                     }
                 };
-                try { XposedBridge.hookAllMethods(slCls, "dispatchScreenTurningOff", sleepSlHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(slCls, "dispatchScreenTurnedOff", sleepSlHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(slCls, "dispatchScreenTurningOn", wakeSlHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(slCls, "dispatchScreenTurnedOn", wakeSlHook); } catch (Throwable ignored) {}
@@ -1331,7 +1326,12 @@ public class XposedInit implements IXposedHookLoadPackage {
                         handleWakingUp();
                     }
                 };
-                try { XposedBridge.hookAllMethods(wlCls, "dispatchStartedGoingToSleep", sleepWlHook); } catch (Throwable ignored) {}
+                try { XposedBridge.hookAllMethods(wlCls, "dispatchStartedGoingToSleep", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        sGoingToSleep = true;
+                    }
+                }); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(wlCls, "dispatchFinishedGoingToSleep", sleepWlHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(wlCls, "dispatchStartedWakingUp", wakeWlHook); } catch (Throwable ignored) {}
                 try { XposedBridge.hookAllMethods(wlCls, "dispatchFinishedWakingUp", wakeWlHook); } catch (Throwable ignored) {}
@@ -2505,7 +2505,7 @@ public class XposedInit implements IXposedHookLoadPackage {
                             try { showNoBg = sShowNoBackgroundField.getBoolean(row); } catch (Throwable ignored) {}
                         }
                     }
-                    if (showNoBg && !isShelf) {
+                    if (showNoBg && !isShelf && !sGoingToSleep) {
                         if (Boolean.TRUE.equals(bgView.getTag(TAG_KEY_BLUR_ACTIVE))) {
                             cleanupBlur(bgView);
                         }
@@ -2727,9 +2727,13 @@ public class XposedInit implements IXposedHookLoadPackage {
                         }
 
                         // Version 1: Lockscreen Frosted Glass Card (Wallpaper Blur + Predictive Back fading)
+                        // HWUI already multiplies bgView's canvas by stackAlpha * rowAlpha * bgAlpha, so avoid squaring alpha!
                         if (blurWeight > 0.01f) {
+                            float lsRenderAlpha = (onKeyguard && sKeyguardAlpha < stackAlpha && stackAlpha > 0.01f)
+                                    ? Math.max(0f, Math.min(1f, sKeyguardAlpha / stackAlpha))
+                                    : 1.0f;
                             renderLockscreenCard(canvas, bgView, row, isShelf, drawLeft, drawTop, drawRight, drawBottom,
-                                    topRadius, bottomRadius, sClipPath, isDark, densityF, combinedAlpha, blurWeight);
+                                    topRadius, bottomRadius, sClipPath, isDark, densityF, lsRenderAlpha, blurWeight);
                         } else {
                             if (Boolean.TRUE.equals(bgView.getTag(TAG_KEY_BLUR_ACTIVE))) {
                                 cleanupBlur(bgView);
@@ -4500,6 +4504,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     }
 
     private static void handleGoingToSleep() {
+        sGoingToSleep = false;
         if (!sScreenAwake) return;
         sScreenAwake = false;
         sNotificationBlursCleared = true;
@@ -4581,6 +4586,7 @@ public class XposedInit implements IXposedHookLoadPackage {
     private static volatile long sLastWakeUpUptime = 0L;
 
     private static void handleWakingUp() {
+        sGoingToSleep = false;
         long now = android.os.SystemClock.uptimeMillis();
         boolean wasAsleep = !sScreenAwake;
         sScreenAwake = true;

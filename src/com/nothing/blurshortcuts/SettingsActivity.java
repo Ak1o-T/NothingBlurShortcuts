@@ -2032,7 +2032,7 @@ public class SettingsActivity extends Activity {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             if (pi != null && pi.versionName != null) return pi.versionName;
         } catch (Throwable ignored) {}
-        return "2.0.0";
+        return "2.0.1";
     }
 
     private void addSectionTitle(LinearLayout parent, String title) {
